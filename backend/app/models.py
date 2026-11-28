@@ -54,6 +54,7 @@ orders = Table(
     Column("revision", Integer, server_default="1", nullable=False),
     Column("created_at", DateTime(timezone=True), server_default=func.statement_timestamp(), nullable=False),
     Column("updated_at", DateTime(timezone=True), server_default=func.statement_timestamp(), nullable=False),
+    Column("external_url", String(2048), nullable=True),
     CheckConstraint("char_length(title) >= 1", name="ck_orders_title_not_empty"),
     CheckConstraint("status IN ('active', 'completed')", name="ck_orders_status"),
     CheckConstraint("revision >= 1", name="ck_orders_revision"),

@@ -35,7 +35,7 @@ py -3.12 -m venv .venv
 & .\.venv\Scripts\python.exe -m alembic heads
 ```
 
-Ожидаемый head — `0004_public_approval`. Без `DATABASE_URL` pytest пропускает PostgreSQL-проверки.
+Ожидаемый head — `0005_order_external_url`. Без `DATABASE_URL` pytest пропускает PostgreSQL-проверки.
 
 ## Подключение каталога в мобильном приложении
 

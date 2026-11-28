@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from alembic import command
 from api_helpers import API, assert_error, auth, issue_token
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import MetaData, Table, select, text
 
 from app import main
 from app.db import create_database_engine
@@ -48,7 +48,7 @@ def test_upgrade_existing_catalog_and_restart(database_schema):
     engine = create_database_engine()
     try:
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0004_public_approval"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0005_order_external_url"
     finally:
         engine.dispose()
 
@@ -63,6 +63,49 @@ def test_upgrade_existing_catalog_and_restart(database_schema):
         assert client.get(SERVICES, headers=headers).json() == [service]
         assert client.get(ORDERS, headers=headers).json() == [{**order, "openProposalStatus": None}]
         assert client.get(f"{ORDERS}/{order['id']}", headers=headers).json() == {"order": order, "proposals": []}
+
+
+def test_upgrade_preserves_existing_order_and_legacy_client(database_schema):
+    command.upgrade(database_schema, "0004_public_approval")
+    with TestClient(main.app) as client:
+        headers = auth(issue_token(client))
+        service = add_service(client, headers)
+        order = add_order(
+            client, headers, serviceId=service["id"], deadline="2028-02-29",
+            agreements="Смонтировать ролик", completedWork="Есть черновик",
+        )
+        path = f"{ORDERS}/{order['id']}"
+        response = client.patch(path, headers=headers, json={"completedWork": "Ролик готов", "status": "completed"})
+        assert response.status_code == 200
+        saved = response.json()
+        assert saved["revision"] == 2
+
+    order_id = UUID(order["id"])
+    engine = create_database_engine()
+    try:
+        with engine.connect() as connection:
+            orders = Table("orders", MetaData(), autoload_with=connection)
+            assert "external_url" not in orders.c
+            before = connection.execute(select(orders).where(orders.c.id == order_id)).mappings().one()
+
+        command.upgrade(database_schema, "head")
+
+        with engine.connect() as connection:
+            orders = Table("orders", MetaData(), autoload_with=connection)
+            column = orders.c.external_url
+            assert column.type.length == 2048
+            assert column.nullable and column.server_default is None
+            after = connection.execute(select(orders).where(orders.c.id == order_id)).mappings().one()
+            assert dict(after) == {**before, "external_url": None}
+    finally:
+        engine.dispose()
+
+    with TestClient(main.app) as client:
+        assert client.get(path, headers=headers).json() == {"order": saved, "proposals": []}
+        assert client.get(ORDERS, headers=headers).json() == [{**saved, "openProposalStatus": None}]
+        response = client.patch(path, headers=headers, json={"title": "Новый заголовок"})
+        assert response.status_code == 200
+        assert response.json() == {**saved, "title": "Новый заголовок", "updatedAt": response.json()["updatedAt"]}
 
 
 def test_order_lifecycle_and_service_snapshots(migrated_database):
