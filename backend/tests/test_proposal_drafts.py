@@ -1,5 +1,6 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from threading import Event
 from uuid import UUID, uuid4
 
@@ -11,7 +12,7 @@ from api_helpers import API, assert_error, auth, issue_token
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 from sqlalchemy import func, select, text
-from test_manual_orders import ORDERS, add_order, add_service
+from test_manual_orders import ORDERS, add_order, add_service, insert_legacy_order
 
 from app import ai, main
 from app.db import create_database_engine
@@ -84,20 +85,27 @@ def test_upgrade_existing_orders_create_read_restart_and_delete(database_schema,
     with TestClient(main.app) as client:
         headers = auth(issue_token(client))
         service = add_service(client, headers, description="В шаблоне любые форматы")
-        order = add_order(
-            client, headers, serviceId=service["id"], agreements="Только вертикальный ролик",
-            completedWork="Вертикальный ролик отправлен", deadline="2026-12-02",
-        )
+        with client.app.state.engine.begin() as connection:
+            legacy_order = insert_legacy_order(
+                connection, service, agreements="Только вертикальный ролик",
+                completed_work="Вертикальный ролик отправлен", deadline=date(2026, 12, 2),
+            )
         assert client.delete(f"{API}/services/{service['id']}", headers=headers).status_code == 204
 
     command.upgrade(database_schema, "head")
     command.upgrade(database_schema, "head")
     command.check(database_schema)
-    order_path = f"{ORDERS}/{order['id']}"
+    order_path = f"{ORDERS}/{legacy_order['id']}"
     list_path = f"{order_path}/proposals"
     with TestClient(main.app) as client:
         assert client.get(list_path, headers=headers).json() == []
-        assert client.get(order_path, headers=headers).json()["order"]["serviceSnapshot"] == service
+        order = client.get(order_path, headers=headers).json()["order"]
+        assert order["serviceSnapshot"] == service
+        assert order["serviceId"] is order["externalUrl"] is None
+        assert order["agreements"] == legacy_order["agreements"]
+        assert order["completedWork"] == legacy_order["completed_work"]
+        assert order["deadline"] == legacy_order["deadline"].isoformat()
+        assert order["revision"] == legacy_order["revision"]
         response = submit(client, list_path, headers, "  " + REQUESTED + " ")
         assert response.status_code == 201, response.text
         assert response.json().keys() == {"proposal", "version"}

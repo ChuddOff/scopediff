@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from json import dumps
 from threading import Barrier
 from uuid import UUID, uuid4
 
@@ -10,11 +11,12 @@ from sqlalchemy import MetaData, Table, select, text
 
 from app import main
 from app.db import create_database_engine
+from app.models import sessions
 
 ORDERS = f"{API}/orders"
 SERVICES = f"{API}/services"
 ORDER_INPUT = {"serviceId": None, "title": "Ролик", "agreements": "", "completedWork": "", "deadline": None}
-ORDER_FIELDS = set(ORDER_INPUT) | {"id", "serviceSnapshot", "status", "revision", "createdAt", "updatedAt"}
+ORDER_FIELDS = set(ORDER_INPUT) | {"id", "serviceSnapshot", "externalUrl", "status", "revision", "createdAt", "updatedAt"}
 
 
 def add_service(client, headers, name="Монтаж", description="Два раунда правок"):
@@ -34,6 +36,15 @@ def add_order(client, headers, **fields):
     assert order["createdAt"] == order["updatedAt"]
     assert datetime.fromisoformat(order["createdAt"]).utcoffset() == timedelta(0)
     return order
+
+
+def insert_legacy_order(connection, service, **fields):
+    # The running API requires the latest schema, so seed the old table directly.
+    orders = Table("orders", MetaData(), autoload_with=connection)
+    return connection.execute(orders.insert().values(
+        id=uuid4(), session_id=connection.execute(select(sessions.c.id)).scalar_one(),
+        service_id=UUID(service["id"]), service_snapshot=service, title="Ролик", **fields,
+    ).returning(*orders.c)).mappings().one()
 
 
 def test_upgrade_existing_catalog_and_restart(database_schema):
@@ -70,23 +81,17 @@ def test_upgrade_preserves_existing_order_and_legacy_client(database_schema):
     with TestClient(main.app) as client:
         headers = auth(issue_token(client))
         service = add_service(client, headers)
-        order = add_order(
-            client, headers, serviceId=service["id"], deadline="2028-02-29",
-            agreements="Смонтировать ролик", completedWork="Есть черновик",
-        )
-        path = f"{ORDERS}/{order['id']}"
-        response = client.patch(path, headers=headers, json={"completedWork": "Ролик готов", "status": "completed"})
-        assert response.status_code == 200
-        saved = response.json()
-        assert saved["revision"] == 2
 
-    order_id = UUID(order["id"])
     engine = create_database_engine()
     try:
-        with engine.connect() as connection:
-            orders = Table("orders", MetaData(), autoload_with=connection)
-            assert "external_url" not in orders.c
-            before = connection.execute(select(orders).where(orders.c.id == order_id)).mappings().one()
+        with engine.begin() as connection:
+            before = insert_legacy_order(
+                connection, service,
+                agreements="Смонтировать ролик", completed_work="Ролик готов", deadline=date(2028, 2, 29),
+                revision=2, status="completed",
+            )
+            assert "external_url" not in before
+            order_id = before["id"]
 
         command.upgrade(database_schema, "head")
 
@@ -100,6 +105,14 @@ def test_upgrade_preserves_existing_order_and_legacy_client(database_schema):
     finally:
         engine.dispose()
 
+    path = f"{ORDERS}/{order_id}"
+    saved = {
+        "id": str(order_id), "serviceId": service["id"], "serviceSnapshot": service, "title": before["title"],
+        "agreements": before["agreements"], "completedWork": before["completed_work"], "externalUrl": None,
+        "deadline": before["deadline"].isoformat(), "revision": before["revision"], "status": before["status"],
+        "createdAt": before["created_at"].isoformat().replace("+00:00", "Z"),
+        "updatedAt": before["updated_at"].isoformat().replace("+00:00", "Z"),
+    }
     with TestClient(main.app) as client:
         assert client.get(path, headers=headers).json() == {"order": saved, "proposals": []}
         assert client.get(ORDERS, headers=headers).json() == [{**saved, "openProposalStatus": None}]
@@ -232,6 +245,75 @@ def test_order_validation_boundaries(migrated_database):
         assert shortest.status_code == 200
 
 
+def test_external_url_order_lifecycle(migrated_database):
+    http_url = "http://example.com:8080/tasks/42?tab=files#latest"
+    https_url = "https://пример.рф/заказы/42?tab=%20#обзор"
+    longest = http_url + "а" * (2048 - len(http_url))
+    with TestClient(main.app) as client:
+        headers = auth(issue_token(client))
+        other = auth(issue_token(client))
+        plain = add_order(client, headers)
+        explicit_null = add_order(client, headers, externalUrl=None)
+        linked = add_order(client, headers, externalUrl=f" \t{http_url}\r\n ")
+        maximum = add_order(client, headers, externalUrl=f" {longest} ")
+        assert plain["externalUrl"] is explicit_null["externalUrl"] is None
+        assert linked["externalUrl"] == http_url
+        assert maximum["externalUrl"] == longest
+        path = f"{ORDERS}/{linked['id']}"
+
+        assert client.get(ORDERS, headers=headers).json() == [
+            {**order, "openProposalStatus": None} for order in (maximum, linked, explicit_null, plain)
+        ]
+        assert client.get(path, headers=headers).json() == {"order": linked, "proposals": []}
+        assert client.get(ORDERS, headers=other).json() == []
+        assert_error(client.get(path, headers=other), 404, "NOT_FOUND")
+        assert_error(client.patch(path, headers=other, json={"externalUrl": https_url}), 404, "NOT_FOUND")
+        assert client.patch(path, headers=headers, json={}).json() == linked
+        assert client.patch(path, headers=headers, json={"externalUrl": f" {http_url} "}).json() == linked
+
+        for value in (https_url, longest, None):
+            response = client.patch(path, headers=headers, json={"externalUrl": value})
+            assert response.status_code == 200
+            changed = response.json()
+            assert changed == {**linked, "externalUrl": value, "updatedAt": changed["updatedAt"]}
+            assert datetime.fromisoformat(changed["updatedAt"]) > datetime.fromisoformat(linked["updatedAt"])
+            assert client.get(path, headers=headers).json() == {"order": changed, "proposals": []}
+            assert client.get(ORDERS, headers=headers).json()[0] == {**changed, "openProposalStatus": None}
+            linked = changed
+
+        context = client.patch(path, headers=headers, json={"agreements": "ТЗ принято", "externalUrl": https_url})
+        assert context.status_code == 200
+        assert context.json()["revision"] == linked["revision"] + 1
+        assert context.json()["externalUrl"] == https_url
+        omitted = client.patch(path, headers=headers, json={"title": "Новое название"})
+        assert omitted.status_code == 200
+        assert omitted.json()["externalUrl"] == https_url
+
+
+def test_invalid_external_urls_are_rejected_by_post_and_patch(migrated_database):
+    url = "https://example.com/"
+    with TestClient(main.app) as client:
+        headers = auth(issue_token(client))
+        order = add_order(client, headers, externalUrl=url)
+        path = f"{ORDERS}/{order['id']}"
+        for value in (
+            url + "x" * (2049 - len(url)), "", " \t ", "/order/10", "//example.com/",
+            "https:///order/10", "https://bad_host/", "https://-example.com/", "https://example..com/",
+            "https://127.0.0.256/", "https://[:::1]/", "https://example.com:abc/", "https://example.com:65536/",
+            "https://example.com:/", "https://user@example.com/", "https://example.com/x\ny", "https://example.com/%PQ",
+            "https://example.com/\x00", "https://example.com/\ud800", 5,
+            "javascript:alert(1)", "data:text/plain,hello", "file:///etc/hosts",
+        ):
+            # Escaped JSON also exercises an unpaired surrogate that the HTTP client cannot encode directly.
+            payload = dumps({"title": "Изменённое название", "externalUrl": value})
+            for method, target in (("POST", ORDERS), ("PATCH", path)):
+                response = client.request(method, target, headers={**headers, "Content-Type": "application/json"}, content=payload)
+                assert_error(response, 422, "VALIDATION_ERROR")
+                assert "ссылку на заказ" in response.json()["error"]["message"]
+            assert client.get(path, headers=headers).json() == {"order": order, "proposals": []}
+        assert client.get(ORDERS, headers=headers).json() == [{**order, "openProposalStatus": None}]
+
+
 def test_concurrent_patches_keep_both_context_changes(migrated_database):
     with TestClient(main.app) as client:
         headers = auth(issue_token(client))
@@ -281,11 +363,16 @@ def test_orders_openapi_matches_contract():
     assert models["Order"]["properties"].keys() == ORDER_FIELDS
     assert models["OrderSummary"]["properties"].keys() == ORDER_FIELDS | {"openProposalStatus"}
     assert models["OrderDetail"]["properties"].keys() == {"order", "proposals"}
+    assert models["OrderDetail"]["properties"]["order"]["$ref"] == "#/components/schemas/Order"
     assert models["OrderDetail"]["properties"]["proposals"]["items"]["$ref"] == "#/components/schemas/Proposal"
     assert models["OrderInput"]["required"] == ["title"]
     assert set(models["Order"]["required"]) == ORDER_FIELDS
     patch = models["OrderPatch"]
     assert "required" not in patch
-    assert patch["properties"].keys() == set(ORDER_INPUT) | {"status"}
+    assert patch["properties"].keys() == set(ORDER_INPUT) | {"status", "externalUrl"}
     assert patch["properties"]["deadline"]["anyOf"] == [{"type": "string", "format": "date"}, {"type": "null"}]
     assert patch["properties"]["status"]["enum"] == ["active", "completed"]
+    for name in ("Order", "OrderSummary", "OrderInput", "OrderPatch"):
+        model = models[name]
+        assert model["properties"]["externalUrl"]["anyOf"] == [{"type": "string", "maxLength": 2048}, {"type": "null"}]
+        assert ("externalUrl" in model.get("required", ())) == (name in ("Order", "OrderSummary"))

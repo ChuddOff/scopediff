@@ -74,6 +74,8 @@ async def api_error(request: Request, exc: ApiException) -> JSONResponse:
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    if any(error["type"] == orders.ORDER_URL_ERROR for error in exc.errors()):
+        return ApiException(422, "VALIDATION_ERROR", orders.ORDER_URL_MESSAGE).response()
     return ApiException(422, "VALIDATION_ERROR", "Некорректные данные запроса").response()
 
 

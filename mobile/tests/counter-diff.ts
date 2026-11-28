@@ -8,7 +8,7 @@ import { startApp } from "../start-app";
 const createdAt = "2026-11-28T12:00:00Z";
 const order: Order = {
   id: "diff-order", title: "Дизайн лендинга", agreements: "Основной лендинг", completedWork: "", status: "active",
-  serviceId: null, serviceSnapshot: null, deadline: null, revision: 1, createdAt, updatedAt: createdAt,
+  serviceId: null, serviceSnapshot: null, deadline: null, externalUrl: null, revision: 1, createdAt, updatedAt: createdAt,
 };
 const redesign: ChangeItem = { id: "redesign", title: "Экран отзывов", description: "Три текстовых отзыва", price: 2000, category: "extra", reason: "" };
 const original: ChangeItem = { id: "original", title: "Подбор шрифта", description: "Проверить кириллицу", price: 0, category: "included", reason: "Из исходных договорённостей" };

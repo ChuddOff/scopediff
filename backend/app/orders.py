@@ -1,11 +1,14 @@
 import re
 from datetime import date, datetime, timezone
+from ipaddress import IPv4Address, IPv6Address
 from typing import Annotated, Literal
+from unicodedata import category
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, BeforeValidator, ConfigDict, StringConstraints, field_validator, with_config
 from pydantic.alias_generators import to_camel
+from pydantic_core import PydanticCustomError
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection, RowMapping
 from typing_extensions import TypedDict
@@ -41,6 +44,15 @@ ProposalStatus = Literal["draft", "pending", "countered", "approved", "rejected"
 OrderTitle = Annotated[str, StringConstraints(min_length=1, max_length=160, pattern=r"^[^\x00]*$")]
 OrderText = Annotated[str, StringConstraints(max_length=12000, pattern=r"^[^\x00]*$")]
 INPUT_CONFIG = ConfigDict(alias_generator=to_camel, extra="forbid")
+MAX_ORDER_URL = orders.c.external_url.type.length
+ORDER_URL_ERROR = "invalid_order_url"
+ORDER_URL_MESSAGE = f"Укажите корректную ссылку на заказ с http:// или https:// длиной до {MAX_ORDER_URL} символов."
+URL_AUTHORITY = re.compile(
+    r"https?://(?P<host>\[[0-9a-f:.]+\]|[^\[\]/:?#@]+)(?::(?P<port>[0-9]{1,5}))?(?=[/?#]|$)",
+    re.IGNORECASE | re.ASCII,
+)
+INVALID_URL_CHARACTERS = re.compile(r'[\s\x00-\x1f\x7f\ud800-\udfff\\<>"`]|%(?![0-9a-fA-F]{2})')
+HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.IGNORECASE | re.ASCII)
 
 
 def validate_date_only(value: object) -> date:
@@ -51,7 +63,37 @@ def validate_date_only(value: object) -> date:
     raise ValueError("Expected a calendar date in YYYY-MM-DD format")
 
 
+def valid_order_url_host(host: str) -> bool:
+    try:
+        if host.startswith("["):
+            IPv6Address(host[1:-1])
+            return True
+        if any(char not in ".-" and category(char)[0] not in "LMN" for char in host):
+            return False
+        hostname = host.encode("idna").decode("ascii").removesuffix(".")
+        if re.fullmatch(r"[0-9.]+", hostname):
+            IPv4Address(hostname)
+            return True
+    except ValueError:
+        return False
+    return len(hostname) <= 253 and all(HOST_LABEL.fullmatch(label) for label in hostname.split("."))
+
+
+def validate_order_url(value: object) -> str:
+    if isinstance(value, str):
+        url = value.strip()
+        if 0 < len(url) <= MAX_ORDER_URL and not INVALID_URL_CHARACTERS.search(url):
+            authority = URL_AUTHORITY.match(url)
+            if authority:
+                port = authority["port"]
+                if (port is None or int(port) <= 65535) and valid_order_url_host(authority["host"]):
+                    return url
+    raise PydanticCustomError(ORDER_URL_ERROR, ORDER_URL_MESSAGE)
+
+
 DateOnly = Annotated[date, BeforeValidator(validate_date_only)]
+OrderUrl = Annotated[str, StringConstraints(max_length=MAX_ORDER_URL)]
+OrderUrlInput = Annotated[OrderUrl, BeforeValidator(validate_order_url)]
 
 
 class OrderFields(BaseModel):
@@ -62,6 +104,7 @@ class OrderFields(BaseModel):
     agreements: OrderText
     completed_work: OrderText
     deadline: DateOnly | None
+    external_url: OrderUrl | None
 
 
 class OrderInput(OrderFields):
@@ -69,6 +112,7 @@ class OrderInput(OrderFields):
     agreements: OrderText = ""
     completed_work: OrderText = ""
     deadline: DateOnly | None = None
+    external_url: OrderUrlInput | None = None
 
 
 @with_config(INPUT_CONFIG)
@@ -78,6 +122,7 @@ class OrderPatch(TypedDict, total=False):
     agreements: OrderText
     completed_work: OrderText
     deadline: DateOnly | None
+    external_url: OrderUrlInput | None
     status: OrderStatus
 
 
@@ -129,7 +174,7 @@ class OrderDetail(BaseModel):
 public_columns = (
     orders.c.id, orders.c.service_id, orders.c.service_snapshot, orders.c.title,
     orders.c.agreements, orders.c.completed_work, orders.c.deadline, orders.c.status,
-    orders.c.revision, orders.c.created_at, orders.c.updated_at,
+    orders.c.external_url, orders.c.revision, orders.c.created_at, orders.c.updated_at,
 )
 context_fields = {"service_id", "service_snapshot", "agreements", "completed_work", "deadline"}
 

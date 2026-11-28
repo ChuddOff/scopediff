@@ -16,6 +16,7 @@ export interface Order {
   agreements: string;
   completedWork: string;
   deadline: DateOnly | null;
+  externalUrl: string | null;
   status: OrderStatus;
   revision: number;
   createdAt: Timestamp;
@@ -27,6 +28,7 @@ export interface OrderInput {
   agreements?: string;
   completedWork?: string;
   deadline?: DateOnly | null;
+  externalUrl?: string | null;
 }
 export interface OrderSummary extends Order { openProposalStatus: ProposalStatus | null; }
 export interface ChangeItem {
