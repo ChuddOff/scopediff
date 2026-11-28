@@ -1,5 +1,6 @@
 import { colors, radius, space, type } from "./theme";
 import { liveNotice, openLiveNotice } from "../api/realtime";
+import { skipTour, tour } from "../onboarding";
 import { bindKeyboardScroll } from "./form-focus";
 
 const contentWidth = 520;
@@ -192,6 +193,11 @@ function header(onBack?: () => void) {
     UIBox(
       wordmark().named("wordmark"),
       back,
+      UIButton(UIText("Пропустить").style({ ...type.small, color: colors.accentInk })).style({
+        position: "absolute", right: "max(safe-right, 12px)", top: 6, height: 44, paddingHorizontal: space.xs,
+        borderRadius: radius.control, $pressed: { backgroundColor: colors.ai },
+        display: () => tour.value ? "flex" : "none",
+      }).named("tour-skip").onClick(skipTour),
     ).style({ width: "100%", maxWidth: contentWidth, height: 56, alignSelf: "center" }),
   ).style({
     paddingTop: "safe-top",
@@ -218,12 +224,14 @@ export function pageBody(...children: UINodeChild[]) {
 export function page(name: string, body: UIScrollable, options: {
   action?: UIButton | UIColumn;
   actionVisible?: () => boolean;
+  actionHint?: UINodeChild;
+  tabHint?: UINodeChild;
   noticeVisible?: () => boolean;
   feedback?: UIText;
   onBack?: () => void;
 } = {}) {
   const footer = options.action && UIColumn(
-    UIColumn(options.feedback, options.action).style({
+    UIColumn(options.feedback, options.actionHint, options.action, options.tabHint).style({
       width: "100%", maxWidth: contentWidth, alignSelf: "center", gap: space.sm,
     }),
   ).style({

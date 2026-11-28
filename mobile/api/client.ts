@@ -3,7 +3,14 @@ import type {
   ProposalDetail, ProposalResult, PublishProposal, Service, ServiceInput, TranscribeInput, TranscribeKind, TranscribeResult, UpdateProposal, VersionAction,
 } from "../../shared/types";
 
-export type OrderPatch = Partial<Pick<Order, "title" | "serviceId" | "agreements" | "completedWork" | "deadline" | "status">>;
+// Older responses can omit this field until the corresponding backend deployment reaches Amvera.
+type ExternalOrderLink = { externalUrl?: string | null };
+export type LinkedOrder = Order & ExternalOrderLink;
+export type LinkedOrderInput = OrderInput & ExternalOrderLink;
+export type LinkedOrderSummary = OrderSummary & ExternalOrderLink;
+export type LinkedOrderDetail = OrderDetail & { order: LinkedOrder };
+export type LinkedOrderImportResult = OrderImportResult & { order: LinkedOrder };
+export type OrderPatch = Partial<Pick<LinkedOrder, "title" | "serviceId" | "agreements" | "completedWork" | "deadline" | "status" | "externalUrl">>;
 export type AiInput = { text?: string; files?: readonly File[] };
 export type OrderImportInput = AiInput & { serviceId?: ID };
 export type ReviseInput = AiInput & { expectedVersionId: ID };
@@ -25,12 +32,12 @@ export interface ApiClient {
   enhanceDescription(input: EnhanceDescriptionInput): Promise<EnhanceDescriptionResult>;
   transcribe(input: TranscriptionInput): Promise<TranscribeResult>;
   openProposalSocket?(): Promise<ProposalSocket>;
-  listOrders(): Promise<OrderSummary[]>;
-  getOrder(id: ID): Promise<OrderDetail>;
-  createOrder(input: OrderInput): Promise<Order>;
-  updateOrder(id: ID, input: OrderPatch): Promise<Order>;
+  listOrders(): Promise<LinkedOrderSummary[]>;
+  getOrder(id: ID): Promise<LinkedOrderDetail>;
+  createOrder(input: LinkedOrderInput): Promise<LinkedOrder>;
+  updateOrder(id: ID, input: OrderPatch): Promise<LinkedOrder>;
   deleteOrder(id: ID): Promise<void>;
-  importOrder(input: OrderImportInput): Promise<OrderImportResult>;
+  importOrder(input: OrderImportInput): Promise<LinkedOrderImportResult>;
   getProposal(id: ID): Promise<ProposalDetail>;
   createProposal(orderId: ID, input: AiInput): Promise<ProposalResult>;
   reviseProposal(id: ID, input: ReviseInput): Promise<ProposalResult>;

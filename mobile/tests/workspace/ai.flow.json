@@ -1,0 +1,20 @@
+{
+  "name": "Обучение ждёт результата AI и продолжает после успешного импорта",
+  "steps": [
+    { "tap": "fixture-new" },
+    { "tap": "welcome-start" },
+    { "tap": "tab-services" },
+    { "tap": "import-services" },
+    { "tap": "method-text", "expect": { "screen": "import-service-text", "notNode": "tour-service_method" } },
+    { "type": "ai-text", "text": "Сбой AI" },
+    { "tap": "submit-ai", "expect": { "text": "Тестовый сбой AI", "notNode": "tour-orders_tab" } },
+    { "type": "ai-text", "text": "Монтаж подкаста — До 45 минут и два раунда правок" },
+    { "tap": "submit-ai", "expect": { "node": "tour-orders_tab" } },
+    { "tap": "tab-orders", "expect": { "node": "tour-order_add" } },
+    { "tap": "new-order" },
+    { "tap": "method-screenshots" },
+    { "type": "ai-text", "text": "Монтаж рекламного ролика\nРолик 30 секунд в MP4" },
+    { "tap": "submit-ai", "expect": { "node": "tour-changes", "screen": "order-detail" } },
+    { "tap": "tour-complete", "expect": { "notNode": "tour-changes" } }
+  ]
+}

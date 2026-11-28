@@ -1,7 +1,9 @@
 import type { ID, Service } from "../../shared/types";
 import { api } from "../api/client";
+import { isTourStep, onboardingRootOpened, recheckWelcome } from "../onboarding";
 import { resource } from "../ui/async";
 import { cardStyle, emptyState, hint, icon, iconTile, page, pageBody, pageTitle, primaryButton } from "../ui/components";
+import { tourTip } from "../ui/onboarding";
 import { colors, space, type } from "../ui/theme";
 
 function serviceCard(service: Service, onOpen: () => void) {
@@ -14,7 +16,7 @@ function serviceCard(service: Service, onOpen: () => void) {
   }).named(`service-${service.id}`).onClick(onOpen);
 }
 
-function importCard(onCreate: () => void) {
+function importCard(onCreate: () => void, highlighted: () => boolean) {
   return UIButton(
     iconTile(assetIcon("lucide:sparkles")),
     UIColumn(
@@ -27,7 +29,7 @@ function importCard(onCreate: () => void) {
     icon(assetIcon("lucide:arrow-right"), colors.accentInk, 18),
   ).style({
     ...cardStyle,
-    borderColor: colors.aiStrong,
+    borderColor: () => highlighted() ? colors.accent : colors.aiStrong,
     backgroundColor: colors.ai,
     padding: space.lg,
     gap: space.md,
@@ -36,15 +38,23 @@ function importCard(onCreate: () => void) {
 }
 
 export function servicesScreen(onCreate: () => void, onOpen: (id: ID) => void, onBack?: () => void) {
-  const services = resource(api.listServices);
+  const services = resource(async () => {
+    const list = await api.listServices();
+    recheckWelcome();
+    return list;
+  });
+  const ready = () => services.state.value.status === "ready";
   return services.bind(page("services", pageBody(
     UIColumn(
       pageTitle("Мои услуги"),
       hint("Добавьте услуги, которые вы предоставляете, чтобы AI учитывал их условия при анализе правок"),
     ).style({ gap: space.xs }),
-    importCard(onCreate),
+    !onBack ? tourTip("service_add", ready) : null,
+    importCard(onCreate, () => !onBack && ready() && isTourStep("service_add")),
     services.view((items) => items.length
       ? items.map((service) => serviceCard(service, () => onOpen(service.id)))
       : [emptyState("Услуг пока нет", "Создайте услугу вручную или импортируйте её описание.")], space.md),
-  ), { action: primaryButton("Создать услугу", "new-service", onCreate, assetIcon("lucide:plus")), onBack }));
+  ), { action: primaryButton("Создать услугу", "new-service", onCreate, assetIcon("lucide:plus")),
+    tabHint: !onBack ? tourTip("orders_tab", ready, "left") : null,
+    onBack }).onOpen(() => { if (!onBack) onboardingRootOpened("services"); }));
 }

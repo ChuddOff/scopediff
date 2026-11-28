@@ -1,0 +1,28 @@
+{
+  "name": "Пропуск, крестик и пользователи с существующими данными",
+  "clients": {"skip": {}, "close": {}, "services": {}, "orders": {}, "explore": {}},
+  "steps": [
+    {"client": "skip", "tap": "fixture-new", "expect": {"node": "welcome-start"}},
+    {"client": "skip", "tap": "welcome-skip", "expect": {"notNode": "welcome-start"}},
+    {"restart": "skip"},
+    {"client": "skip", "expect": {"text": "Нет активных заказов", "notNode": "welcome-start"}},
+    {"client": "close", "tap": "fixture-new", "expect": {"node": "welcome-close"}},
+    {"client": "close", "tap": "welcome-close", "expect": {"notNode": "welcome-start"}},
+    {"restart": "close"},
+    {"client": "close", "expect": {"text": "Нет активных заказов", "notNode": "welcome-start"}},
+    {"client": "services", "tap": "fixture-services"},
+    {"client": "services", "tap": "welcome-start", "expect": {"node": "tour-order_add", "notNode": "tour-services_tab"}},
+    {"client": "orders", "tap": "fixture-orders", "expect": {"node": "order-source-kwork", "notNode": "welcome-start"}},
+    {"restart": "orders"},
+    {"client": "orders", "expect": {"node": "order-source-kwork", "notNode": "tour-order_add"}},
+    {"client": "explore", "tap": "fixture-new"},
+    {"client": "explore", "tap": "welcome-start"},
+    {"client": "explore", "tap": "tab-services"},
+    {"client": "explore", "tap": "new-service"},
+    {"client": "explore", "tap": "method-manual", "expect": {"screen": "service-form", "node": "tour-skip"}},
+    {"client": "explore", "tap": "tour-skip", "expect": {"screen": "service-form", "notNode": "tour-skip"}},
+    {"client": "explore", "tap": "back", "expect": {"notNode": "tour-service_add"}},
+    {"restart": "explore"},
+    {"client": "explore", "expect": {"text": "Нет активных заказов", "notNode": "welcome-start"}}
+  ]
+}

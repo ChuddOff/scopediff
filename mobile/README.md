@@ -23,6 +23,7 @@ lecodes test --entry tests/dictation.ts --dir tests/dictation
 lecodes test --entry tests/http-client.ts --dir tests/http
 lecodes test --entry tests/realtime.ts --dir tests/realtime
 lecodes test --entry tests/clipboard.ts --dir tests/clipboard
+lecodes test --entry tests/workspace.ts --dir tests/workspace
 npx --yes --package typescript@5.9.3 tsc --noEmit --strict
 ```
 
@@ -68,6 +69,8 @@ lecodes status
 Пока команда уточняет назначение `app.server.ts`, держите точную копию файла из того же снимка командного проекта в `.lecodes/release/app.server.ts`. Её можно взять из существующей локальной копии проекта или у коллеги. CLI считает отсутствующий файл удалённым, даже если он указан в `.lecodesignore`.
 
 После обновления исходников повторите `node tools/stage-release.cjs` из `mobile/`. Для привязанного каталога скрипт сверяет SHA-256 серверного файла с манифестом и сохраняет оба файла. Проверьте вывод `lecodes status` из `.lecodes/release`. При совпадении копии с манифестом `app.server.ts` не появится в списке изменений.
+
+Перед релизом с внешними ссылками проверьте на Amvera, что `externalUrl` возвращается при создании и чтении заказа, сохраняется при обычном редактировании и очищается через `PATCH` с `null`.
 
 ### Тестовая ссылка и образец аудио
 

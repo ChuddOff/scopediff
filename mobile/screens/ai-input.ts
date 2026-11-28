@@ -49,8 +49,9 @@ export function aiInputScreen<T>(options: AiScreenOptions<T>) {
     service ? `Услуга: ${service.name}. ${service.description}` : ""].filter(Boolean).join("\n");
   };
   const written = options.mode === "voice" ? null : dictationField(
-    "ai-text", options.mode === "screenshots" ? "Комментарий" : "Пожелания",
-    options.mode === "screenshots" ? "Что важно учесть в переписке" : "Вставьте переписку или опишите, что нужно изменить", "",
+    "ai-text", options.mode === "screenshots" ? "Комментарий" : options.entity === "service" ? "Описание услуг" : "Пожелания",
+    options.mode === "screenshots" ? "Что важно учесть в переписке" : options.entity === "service"
+      ? "Вставьте описание услуг или перечислите, что в них входит" : "Вставьте переписку или опишите, что нужно изменить", "",
     {
       kind: options.entity === "changes" ? "change_item" : options.entity,
       audioKind: options.mode === "screenshots" ? "comment" : undefined,

@@ -3,8 +3,10 @@ import { startProposalUpdates } from "./api/realtime";
 import { newOrder, newService, openOrder, openService } from "./navigation";
 import { ordersScreen } from "./screens/orders";
 import { servicesScreen } from "./screens/services";
+import { startOnboarding } from "./onboarding";
+import { welcomeDialog } from "./ui/onboarding";
 
-export function startApp(client: ApiClient) {
+export function startApp(client: ApiClient, onboarding = false) {
   configureApi(client);
   if (client.openProposalSocket) startProposalUpdates(client.openProposalSocket, openOrder, client);
   const tabs = UITabs({
@@ -21,4 +23,5 @@ export function startApp(client: ApiClient) {
   }).named("scope-diff");
 
   Router.init(tabs, { showDefaultBackButton: false });
+  if (onboarding) tabs.widgets(welcomeDialog(startOnboarding(client, tabs, openOrder)));
 }

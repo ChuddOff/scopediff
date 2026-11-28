@@ -1,10 +1,10 @@
 import type {
-  ApiError, EnhanceDescriptionResult, ID, Order, OrderDetail, OrderImportResult, OrderSummary, PdfLink, Proposal,
+  ApiError, EnhanceDescriptionResult, ID, PdfLink, Proposal,
   ProposalDetail, ProposalResult, PublicProposal, PublicResponse, Service, SessionResponse, TranscribeResult, VersionAction, WsAuth,
 } from "../../shared/types";
 import { exceedsCharacters, maxAiDescription, maxRequestBytes, requestHeaderReserve, uploadLimit, utf8Bytes,
   validateAiContext, validateAiInput, validateAudio, validateScreenshotResolution } from "./ai-input";
-import type { AiInput, ApiClient } from "./client";
+import type { AiInput, ApiClient, LinkedOrder, LinkedOrderDetail, LinkedOrderImportResult, LinkedOrderSummary } from "./client";
 
 export interface HttpApi extends ApiClient {
   health(): Promise<{ status: "ok" }>;
@@ -270,14 +270,14 @@ export function createHttpApi(configuredBaseUrl: string, dependencies: Dependenc
         throw error;
       }
     },
-    listOrders: () => get<OrderSummary[]>("/orders", true),
-    getOrder: (id) => get<OrderDetail>(order(id)),
-    createOrder: (input) => create<Order>("/orders", input),
-    updateOrder: (id, input) => update<Order>(order(id), input),
+    listOrders: () => get<LinkedOrderSummary[]>("/orders", true),
+    getOrder: (id) => get<LinkedOrderDetail>(order(id)),
+    createOrder: (input) => create<LinkedOrder>("/orders", input),
+    updateOrder: (id, input) => update<LinkedOrder>(order(id), input),
     deleteOrder: (id) => remove(order(id)),
     async importOrder(input) {
       const extra = input.serviceId === undefined ? undefined : { serviceId: input.serviceId };
-      return sendJson<OrderImportResult>("/orders/import", { method: "POST", status: 201,
+      return sendJson<LinkedOrderImportResult>("/orders/import", { method: "POST", status: 201,
         form: await toForm(input, extra, dependencies.imageDimensions) });
     },
     listProposals: (orderId) => get<Proposal[]>(`${order(orderId)}/proposals`, true),

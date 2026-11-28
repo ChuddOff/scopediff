@@ -87,8 +87,11 @@ async function requestRoutes() {
   await api.updateService("s", { description: "Описание" });
   await api.deleteService("s");
   await api.createOrder({ title: "Заказ" });
+  const externalUrl = "https://www.kwork.ru/orders/42?ref=scope#details";
+  await api.createOrder({ title: "Заказ со ссылкой", externalUrl });
   await api.getOrder("o");
   await api.updateOrder("o", { status: "completed" });
+  await api.updateOrder("o", { externalUrl: null });
   await api.deleteOrder("o");
   await api.listProposals("o");
   await api.getProposal("p");
@@ -116,6 +119,10 @@ async function requestRoutes() {
   await api.reviseProposal("p", { text: "Замечания", expectedVersionId: "v" });
 
   const paths = calls.map(({ path, options }) => `${options.method} ${path}`);
+  check(calls.some(({ path, options }) => path === "/orders" && options.body === JSON.stringify({ title: "Заказ со ссылкой", externalUrl })),
+    "The full external order URL did not reach the transport");
+  check(calls.some(({ path, options }) => path === "/orders/o" && options.body === '{"externalUrl":null}'),
+    "The order URL cannot be cleared with PATCH");
   for (const required of [
     "GET /health", "GET /services", "POST /services", "GET /services/s", "PATCH /services/s", "DELETE /services/s",
     "GET /orders", "POST /orders", "GET /orders/o", "PATCH /orders/o", "DELETE /orders/o", "GET /orders/o/proposals",

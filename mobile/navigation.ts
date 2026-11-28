@@ -1,5 +1,6 @@
 import type { ID, Order, Proposal, ProposalVersion, Service } from "../shared/types";
 import { api } from "./api/client";
+import { onboardingMethods, onboardingOrderCreated, onboardingServiceChosen, onboardingServiceCreated } from "./onboarding";
 import { isOpen } from "./proposals/model";
 import { aiInputScreen, type AiMode } from "./screens/ai-input";
 import { changeMethods, creationMethods } from "./screens/creation-methods";
@@ -32,31 +33,41 @@ function reviewServices() { Router.push(servicesScreen(newService, openService, 
 function reviewOrders() { Router.push(ordersScreen(newOrder, openOrder, () => Router.pop())); }
 
 export function newService() {
+  onboardingMethods("service");
   Router.push(creationMethods("service", (method) => {
+    onboardingServiceChosen();
     if (method === "manual") {
-      Router.replace(serviceForm(null, (service) => Router.replace(servicePage(service.id)), reviewServices));
+      Router.replace(serviceForm(null, (service) => {
+        if (onboardingServiceCreated()) Router.pop();
+        else Router.replace(servicePage(service.id));
+      }, reviewServices));
       return;
     }
     Router.replace(aiInputScreen({
-      entity: "service", mode: method, title: method === "voice" ? "Услуги голосом" : "Услуги из скриншотов",
+      entity: "service", mode: method, title: method === "voice" ? "Услуги голосом" : method === "text" ? "Услуги из текста" : "Услуги из скриншотов",
       button: "Импортировать услуги", submit: api.importServices,
-      onSaved: () => Router.pop(),
+      onSaved: (services) => { if (services.length) onboardingServiceCreated(); Router.pop(); },
       onReview: reviewServices,
     }));
   }));
 }
 
 export function newOrder(service?: Service) {
+  onboardingMethods("order");
+  const showCreatedOrder = (order: Order) => {
+    onboardingOrderCreated(order.id);
+    Router.replace(orderPage(order.id));
+  };
   Router.push(creationMethods("order", (method) => {
     if (method === "manual") {
-      Router.replace(orderForm(null, service ?? null, (order) => Router.replace(orderPage(order.id)), reviewOrders));
+      Router.replace(orderForm(null, service ?? null, showCreatedOrder, reviewOrders));
       return;
     }
     Router.replace(aiInputScreen({
       entity: "order", mode: method, preset: service,
       title: method === "voice" ? "Заказ голосом" : "Заказ из скриншотов", button: "Импортировать заказ",
       submit: (input, serviceId) => api.importOrder({ ...input, serviceId }),
-      onSaved: ({ order }) => Router.replace(orderPage(order.id)),
+      onSaved: ({ order }) => showCreatedOrder(order),
       onReview: reviewOrders,
     }));
   }, service));

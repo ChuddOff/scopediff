@@ -1,11 +1,13 @@
 import type { ID, Order } from "../../shared/types";
-import { api, isConflict, isOutcomeUnknown } from "../api/client";
+import { api, isConflict, isOutcomeUnknown, type LinkedOrder } from "../api/client";
 import { observeOrder } from "../api/realtime";
 import { currentRound, formatDate, proposalStatus } from "../proposals/model";
 import { errorNotice, mutation, resource } from "../ui/async";
 import { actionMenu, arrow, card, cardStyle, emptyState, hint, menuAction, page, pageBody,
   primaryButton, recordHeader, recordTitle, secondaryButton } from "../ui/components";
 import { deleteDialog } from "../ui/delete-dialog";
+import { isTourOrder, tourTip } from "../ui/onboarding";
+import { orderLinkButton } from "../ui/order-link";
 import { colors, space, type } from "../ui/theme";
 import { orderStatus } from "./orders";
 
@@ -22,7 +24,7 @@ function about(order: Order) {
   ).style({ gap: space.sm });
 }
 
-export function orderDetail(id: ID, edit: (order: Order) => void, createChanges: (order: Order) => void, openChanges: () => void) {
+export function orderDetail(id: ID, edit: (order: LinkedOrder) => void, createChanges: (order: Order) => void, openChanges: () => void) {
   const details = resource(async () => {
     const data = await api.getOrder(id);
     observeOrder(data);
@@ -60,10 +62,14 @@ export function orderDetail(id: ID, edit: (order: Order) => void, createChanges:
 
   const content = details.view(({ order, summary }) => [
     recordHeader(
-      UIColumn(recordTitle(order.title, order.serviceSnapshot?.name), orderStatus(order.status)).style({ gap: space.sm }),
+      UIColumn(recordTitle(order.title, order.serviceSnapshot?.name),
+        UIRow(orderStatus(order.status), orderLinkButton(order.externalUrl, "detail-order-link"))
+          .style({ gap: space.sm, alignItems: "center", flexWrap: "wrap" }),
+      ).style({ gap: space.sm }),
       "order", () => edit(order), () => { statusChange.error.value = ""; actions.show(); },
     ),
     about(order),
+    summary && order.status === "active" ? tourTip("changes", () => isTourOrder(order.id)) : null,
     summary ? UIButton(
       UIColumn(UIText("Правки").style(type.card),
         hint([
@@ -72,7 +78,8 @@ export function orderDetail(id: ID, edit: (order: Order) => void, createChanges:
           summary.count !== undefined ? `Пунктов: ${summary.count}` : "",
         ].filter(Boolean).join(" · ")),
       ).style({ flex: 1, minWidth: 0, gap: space.xs }), arrow(),
-    ).style({ ...cardStyle, padding: space.lg, gap: space.md, $pressed: { backgroundColor: colors.ai } })
+    ).style({ ...cardStyle, padding: space.lg, gap: space.md, $pressed: { backgroundColor: colors.ai },
+      borderColor: () => isTourOrder(order.id) ? colors.accent : colors.border })
       .named("order-changes").onClick(openChanges)
       : emptyState("Правок пока нет", order.status === "completed"
         ? "В этом заказе не было правок."
@@ -81,6 +88,7 @@ export function orderDetail(id: ID, edit: (order: Order) => void, createChanges:
 
   const screen = page("order-detail", pageBody(content), {
     onBack: () => Router.pop(),
+    actionHint: tourTip("changes", () => isTourOrder(id)),
     actionVisible: () => {
       const state = details.state.value;
       return state.status === "ready" && state.data.order.status === "active" && !state.data.summary;
@@ -88,7 +96,7 @@ export function orderDetail(id: ID, edit: (order: Order) => void, createChanges:
     action: primaryButton("Создать правки", "add-changes", () => {
       const state = details.state.value;
       if (state.status === "ready" && state.data.order.status === "active" && !state.data.summary) createChanges(state.data.order);
-    }, assetIcon("lucide:plus")),
+    }, assetIcon("lucide:plus")).style({ boxShadow: () => isTourOrder(id) ? "0 0 0 3px rgba(99,91,255,.25)" : "none" }),
   });
   return details.bind(screen.widgets(actions, deletion.modal), true, { orderId: id });
 }

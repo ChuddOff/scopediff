@@ -1,12 +1,13 @@
 import type {
-  ApiError, ChangeItem, DateOnly, ID, Order, OrderInput, Proposal, ProposalContent, ProposalContentInput,
+  ApiError, ChangeItem, DateOnly, ID, Proposal, ProposalContent, ProposalContentInput,
   ProposalResult, ProposalVersion, PublicCounterContent, Service, ServiceInput,
 } from "../../shared/types";
 import { demoOrders, demoServices } from "../demo-data";
 import { validateAiInput } from "./ai-input";
-import type { AiInput, ApiClient } from "./client";
+import type { AiInput, ApiClient, LinkedOrder as Order, LinkedOrderInput as OrderInput } from "./client";
 import { aiExamples, exampleChanges, exampleOrder, exampleServices } from "./mock-ai";
 import { isOpen, priceSummary } from "../proposals/model";
+import { normalizedOrderUrl } from "../orders/link";
 
 type State = { services: Service[]; orders: Order[]; proposals: Proposal[]; versions: ProposalVersion[] };
 const storageKey = "scope.diff.mock.v1";
@@ -92,6 +93,7 @@ function orderData(input: OrderInput): Required<OrderInput> {
     completedWork: validateText(input.completedWork ?? "", "Выполненные работы", 12000),
     deadline: validDate(input.deadline ?? null),
     serviceId: input.serviceId ?? null,
+    externalUrl: normalizedOrderUrl(input.externalUrl),
   };
 }
 

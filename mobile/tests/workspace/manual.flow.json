@@ -1,0 +1,30 @@
+{
+  "name": "Новый пользователь, отмена, ручная услуга и заказ, возобновление и завершение обучения",
+  "clients": {"owner": {}},
+  "steps": [
+    {"client": "owner", "tap": "fixture-new", "expect": {"node": "welcome-start"}},
+    {"client": "owner", "tap": "welcome-start", "expect": {"node": "tour-services_tab"}},
+    {"client": "owner", "tap": "tab-services", "expect": {"node": "tour-service_add"}},
+    {"client": "owner", "tap": "import-services", "expect": {"node": "tour-service_method"}},
+    {"client": "owner", "expect": {"node": "method-text"}},
+    {"client": "owner", "tap": "method-manual", "expect": {"screen": "service-form", "notNode": "tour-service_method"}},
+    {"client": "owner", "tap": "back", "expect": {"node": "tour-service_add"}},
+    {"client": "owner", "tap": "new-service"},
+    {"client": "owner", "tap": "method-manual"},
+    {"client": "owner", "type": "service-name", "text": "Монтаж видео"},
+    {"client": "owner", "tap": "save-service", "expect": {"node": "tour-orders_tab", "text": "Монтаж видео"}},
+    {"restart": "owner"},
+    {"client": "owner", "expect": {"node": "tour-order_add", "notNode": "welcome-start"}},
+    {"client": "owner", "tap": "new-order", "expect": {"screen": "create-order", "notNode": "tour-order_add"}},
+    {"client": "owner", "tap": "method-manual"},
+    {"client": "owner", "type": "order-title", "text": "Первый настоящий заказ"},
+    {"client": "owner", "tap": "save-order", "expect": {"screen": "order-detail", "node": "tour-changes"}},
+    {"client": "owner", "expect": {"notNode": "detail-order-link"}},
+    {"restart": "owner"},
+    {"client": "owner", "expect": {"screen": "order-detail", "node": "tour-changes"}},
+    {"client": "owner", "tap": "tour-complete", "expect": {"notNode": "tour-changes", "node": "add-changes"}},
+    {"restart": "owner"},
+    {"client": "owner", "expect": {"text": "Первый настоящий заказ", "notNode": "welcome-start"}},
+    {"client": "owner", "expect": {"notNode": "tour-order_add"}}
+  ]
+}
