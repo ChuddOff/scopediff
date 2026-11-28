@@ -18,6 +18,7 @@ from app.db import Database
 from app.errors import SERVICE_UNAVAILABLE, VALIDATION_ERROR, ApiError, ApiException
 from app.models import orders as order_table
 from app.models import proposal_versions, proposals
+from app.proposal_events import notify_after_commit
 from app.public_links import public_api_base_url
 from app.sessions import CurrentSession, client_ip
 
@@ -245,7 +246,7 @@ def lock_matching_proposal(
 ) -> ProposalState:
     # All writers lock the parent order first, including order deletion and completion.
     order_query = (
-        select(*orders.public_columns, proposals.c.id.label("locked_proposal_id"))
+        select(*orders.public_columns, order_table.c.session_id, proposals.c.id.label("locked_proposal_id"))
         .join_from(order_table, proposals, proposals.c.order_id == order_table.c.id)
         .where(match, *order_filters)
         .with_for_update(of=order_table)
@@ -436,7 +437,7 @@ def apply_approval(connection: Connection, state: ProposalState) -> ProposalResu
 
 @router.post("/proposals/{proposal_id}/approve", responses=ACTION_ERRORS)
 def approve_proposal(
-    proposal_id: UUID, payload: VersionAction, database: Database, session_id: CurrentSession,
+    proposal_id: UUID, payload: VersionAction, request: Request, database: Database, session_id: CurrentSession,
 ) -> ProposalResult:
     with database.begin() as connection:
         state = lock_proposal(connection, proposal_id, session_id)
@@ -444,7 +445,11 @@ def approve_proposal(
         if state.proposal.status == "approved" and state.proposal.approved_version_id == state.version.id:
             return state.result()
         require_status(state, "pending", "countered")
-        return apply_approval(connection, state)
+        result = apply_approval(connection, state)
+    notify_after_commit(
+        request, state.order["session_id"], "proposal.approved", state.order["id"], result.proposal.id, result.version.id,
+    )
+    return result
 
 
 @router.post("/proposals/{proposal_id}/reject", responses=ACTION_ERRORS)

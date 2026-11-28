@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from threading import Barrier
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -7,6 +8,7 @@ import pytest
 from alembic import command
 from api_helpers import API, assert_error, auth, issue_token
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 from test_manual_orders import ORDERS
 from test_proposal_drafts import CHANGE, CONTENT, completion, provider
 from test_proposal_workflow import action, content_of, draft, patch
@@ -71,13 +73,26 @@ def test_existing_proposal_link_lifecycle_and_visibility(database_schema, provid
         assert "default-src 'none'" in html.headers["content-security-policy"]
         assert "&lt;b&gt;Горизонтальная версия&lt;/b&gt;" in html.text
         assert "<b>Горизонтальная версия</b>" not in html.text
-        assert "0\u00a0₽" in html.text and "не определена" in html.text
-        assert CHANGE["reason"] not in html.text and "Закрытые" not in html.text
+        assert "font-src 'self'" in html.headers["content-security-policy"]
+        for weight in (400, 700):
+            font_path = f"/assets/fonts/golos-text-{weight}.ttf"
+            assert font_path in html.text
+            font = browser.get(font_path)
+            assert font.status_code == 200 and font.headers["content-type"] == "font/ttf"
+        assert "Работы с указанной стоимостью: 0\u00a0₽" in html.text
+        assert "Итого к доплате: уточняется" in html.text and "Без доплаты" in html.text
+        for hidden in ("· Версия", "Работы и доплаты", "Ответить может любой обладатель ссылки"):
+            assert hidden not in html.text
+        session_token = headers["Authorization"].removeprefix("Bearer ")
+        for private in (CHANGE["reason"], "Закрытые", session_token):
+            assert private not in html.text and private not in str(document)
 
         edited = patch(owner, path, headers, v1["id"], content_of(v1, title="Приватный черновик")).json()["version"]
         editing = browser.get(public).json()
         assert editing["status"] == "editing" and editing["versionId"] == v1["id"]
-        assert not editing["canRespond"] and "Приватный черновик" not in browser.get(page).text
+        editing_html = browser.get(page).text
+        assert not editing["canRespond"] and "Приватный черновик" not in editing_html
+        assert 'id="response-options"' not in editing_html
         assert_error(respond(browser, public, v1, action="approve"), 409, "VERSION_CONFLICT")
         assert publish(owner, headers, path, edited) == (page, public)
         assert browser.get(public).json()["versionId"] == edited["id"]
@@ -85,6 +100,7 @@ def test_existing_proposal_link_lifecycle_and_visibility(database_schema, provid
         revoked = action(owner, path, headers, edited["id"], "revoke-link")
         assert revoked.status_code == 200 and revoked.json()["proposal"]["shareUrl"] is None
         assert browser.get(page).status_code == 404
+        assert "Ссылка недоступна" in browser.get(page).text
         assert_error(browser.get(public), 404, "NOT_FOUND")
         assert_error(respond(browser, public, edited, action="approve"), 404, "NOT_FOUND")
         new_page, new_public = publish(owner, headers, path, edited)
@@ -93,7 +109,8 @@ def test_existing_proposal_link_lifecycle_and_visibility(database_schema, provid
         assert action(owner, path, headers, hidden["id"], "reject").status_code == 200
         assert browser.get(new_public).json()["status"] == "rejected"
         assert browser.get(new_public).json()["versionId"] == edited["id"]
-        assert "Скрытое название" not in browser.get(new_page).text
+        rejected_html = browser.get(new_page).text
+        assert "Скрытое название" not in rejected_html and 'id="response-options"' not in rejected_html
 
     with TestClient(main.app) as restarted:
         assert urlsplit(restarted.get(path, headers=headers).json()["proposal"]["shareUrl"]).path == new_page
@@ -101,6 +118,41 @@ def test_existing_proposal_link_lifecycle_and_visibility(database_schema, provid
         assert action(restarted, path, headers, hidden["id"], "revoke-link").json()["proposal"]["shareUrl"] is None
         assert restarted.get(new_page).status_code == 404
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("prices", "labels", "subtotal", "total"), [
+    ([2000, 3000], ["2 000 ₽", "3 000 ₽"], None, "5 000 ₽"),
+    ([5000, 0, None], ["5 000 ₽", "Без доплаты", "Уточняется"], "5 000 ₽", "уточняется"),
+    ([None, None], ["Уточняется", "Уточняется"], None, "уточняется"),
+    ([0, 0], ["Без доплаты", "Без доплаты"], None, "0 ₽"),
+    ([0, None], ["Без доплаты", "Уточняется"], "0 ₽", "уточняется"),
+])
+def test_public_and_pdf_estimate_prices(migrated_database, provider, prices, labels, subtotal, total):
+    provider(completion(dict(CONTENT, items=[
+        dict(CHANGE, title=f"Работа {index}", price=price) for index, price in enumerate(prices, 1)
+    ])))
+    with TestClient(main.app) as owner:
+        headers = auth(issue_token(owner))
+        _, path, version = draft(owner, headers)
+        page, public = publish(owner, headers, path, version)
+        shown = owner.get(public).json()
+        assert [(item["title"], item["price"]) for item in shown["items"]] == [
+            (f"Работа {index}", price) for index, price in enumerate(prices, 1)
+        ]
+        html = owner.get(page).text.partition("</article>")[0].replace("\u00a0", " ")
+        assert [line.split('class="price">')[-1].split("</p>")[0] for line in html.splitlines() if 'class="price">' in line] == labels
+        response = owner.get(f"{API}/versions/{version['id']}/pdf", headers=headers)
+        assert response.status_code == 200
+        text = " ".join(PdfReader(BytesIO(response.content)).pages[0].extract_text().split())
+        for document in (html, text):
+            assert "Дополнительные условия" not in document and "<time" not in document
+            assert f"Итого к доплате: {total}" in document
+            if subtotal is None:
+                assert "Работы с указанной стоимостью" not in document
+            else:
+                assert f"Работы с указанной стоимостью: {subtotal}" in document
+        for label in labels:
+            assert label in text
 
 
 def test_structured_counter_preserves_history_and_applies_only_when_accepted(migrated_database, provider):
@@ -126,6 +178,10 @@ def test_structured_counter_preserves_history_and_applies_only_when_accepted(mig
         result = respond(browser, public, v1, action="counter", content=counter)
         assert result.status_code == 200
         assert result.json()["status"] == "countered" and not result.json()["canRespond"]
+        assert set(result.json()) == set(browser.get(public).json())
+        assert all(set(item) == {"id", "title", "description", "price"} for item in result.json()["items"])
+        countered_html = browser.get(page).text
+        assert "Изменения отправлены исполнителю" in countered_html and 'id="response-options"' not in countered_html
         v2 = owner.get(path, headers=headers).json()["versions"][1]
         assert result.json()["versionId"] == v2["id"] and v2["author"] == "client"
         assert v2["items"][0]["category"] == "extra" and v2["items"][0]["reason"] == CHANGE["reason"]
@@ -140,6 +196,8 @@ def test_structured_counter_preserves_history_and_applies_only_when_accepted(mig
         assert detail["revision"] == order["revision"] + 1 and detail["deadline"] == counter["deadline"]
         assert owner.get(path, headers=headers).json()["versions"] == [v1, v2]
         assert browser.get(public).json()["status"] == "approved"
+        approved_html = browser.get(page).text
+        assert "Вы согласовали дополнительные работы" in approved_html and 'id="response-options"' not in approved_html
         assert owner.delete(order_path, headers=headers).status_code == 204
         assert browser.get(page).status_code == 404
     assert len(calls) == 1

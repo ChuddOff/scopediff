@@ -5,119 +5,153 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
-  <title>{{ document.title if document else "Ссылка недоступна" }} · scope.diff</title>
+  <title>{{ estimate_title if document else "Ссылка недоступна" }} · scope.diff</title>
   <style nonce="{{ nonce }}">
+    @font-face { font-family: "Golos Text"; src: url("/assets/fonts/golos-text-400.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+    @font-face { font-family: "Golos Text"; src: url("/assets/fonts/golos-text-700.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+    :root { --background: #F5F6F8; --ink: #111827; --muted: #6B7280; --accent: #635BFF; --soft: #EEEDFF; --line: #DFE2EA; }
     * { box-sizing: border-box; }
-    body { margin: 0; background: #f5f6f8; color: #111827; font: 16px/1.5 system-ui, sans-serif; }
-    header { padding: 18px; text-align: center; font-size: 20px; font-weight: 750; }
-    main { max-width: 740px; margin: 0 auto; padding: 0 16px 40px; overflow-wrap: anywhere; }
-    article, form { background: white; border-radius: 16px; padding: clamp(18px, 5vw, 36px); }
-    form, .actions { margin-top: 16px; }
-    h1, h2, h3 { line-height: 1.2; margin: 0 0 12px; }
-    h1 { font-size: clamp(26px, 5vw, 36px); }
-    h2 { font-size: 20px; }
+    body { margin: 0; background: var(--background); color: var(--ink); font: 16px/1.5 "Golos Text", system-ui, sans-serif; }
+    header { padding: 20px 16px; text-align: center; font-size: 22px; font-weight: 700; }
+    header span { color: var(--accent); }
+    main { max-width: 760px; margin: 0 auto; padding: 0 12px 32px; overflow-wrap: anywhere; }
+    article { background: white; border: 1px solid var(--line); border-radius: 16px; padding: clamp(14px, 4vw, 32px); }
+    h1, h2, h3 { line-height: 1.2; margin: 0; }
+    h1 { font-size: clamp(25px, 5vw, 36px); }
+    h2 { font-size: 22px; }
     h3 { font-size: 17px; }
-    p { margin: 0 0 12px; }
-    .meta { color: #4b5563; }
-    .status { display: inline-block; padding: 5px 10px; border-radius: 12px; background: #eeedff; color: #4238b9; font-weight: 600; }
-    .status.approved { color: #166534; background: #dcfce7; }
-    .status.countered, .status.rejected { color: #92400e; background: #fef3c7; }
-    .work, .section { border-top: 1px solid #e5e7eb; margin-top: 16px; padding-top: 16px; }
+    p { margin: 0; }
+    .meta { color: var(--muted); }
+    .order { margin-top: 8px; }
+    .status { display: inline-block; margin-top: 12px; padding: 4px 10px; border-radius: 12px; background: var(--soft); color: #4238B9; font-size: 14px; }
+    .result { margin-top: 12px; border-radius: 12px; padding: 10px 12px; background: var(--soft); color: #4238B9; font-weight: 700; }
+    .result.approved { background: #DCFCE7; color: #166534; }
+    .works { list-style: none; padding: 0; margin: 20px 0 0; display: grid; gap: 10px; }
+    .work { padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+    .work-heading { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+    .work-heading h3 { flex: 1 1 220px; min-width: 0; }
+    .price { font-size: 15px; font-weight: 700; }
     .description { white-space: pre-wrap; }
-    .actions { display: flex; flex-wrap: wrap; gap: 10px; }
-    button { min-height: 44px; padding: 8px 14px; border: 0; background: #eeedff; color: #4238b9; border-radius: 12px; font: inherit; font-weight: 650; cursor: pointer; }
-    button.primary { background: #554ce0; color: white; }
+    .work .description { margin-top: 6px; font-size: 14px; color: var(--muted); }
+    .totals { margin-top: 12px; padding: 12px; border-radius: 12px; background: var(--soft); }
+    .subtotal { font-size: 14px; margin-bottom: 3px; }
+    .details { margin-top: 16px; }
+    .details h3 { margin-bottom: 4px; }
+    .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+    .instructions { margin-top: 18px; font-size: 14px; }
+    button { min-height: 44px; padding: 9px 12px; border: 1px solid transparent; background: var(--soft); color: #4238B9; border-radius: 12px; font: inherit; font-weight: 700; cursor: pointer; overflow-wrap: anywhere; }
+    button.primary { background: var(--accent); color: white; }
     button:disabled { opacity: .55; cursor: wait; }
-    label { display: block; margin-bottom: 12px; font-weight: 600; }
-    input, textarea { display: block; width: 100%; min-height: 44px; margin-top: 4px; padding: 8px; border: 1px solid #9ca3af; border-radius: 8px; color: inherit; background: white; font: inherit; }
+    form { display: grid; gap: 12px; }
+    form > button { width: 100%; }
+    #add-work, #cancel { background: white; border-color: var(--line); }
+    #work-list { display: grid; gap: 12px; }
+    fieldset { min-width: 0; border: 1px solid var(--line); background: white; border-radius: 16px; padding: 12px; margin: 0; display: grid; gap: 10px; }
+    .row-heading { position: relative; padding-right: 44px; min-height: 36px; display: flex; align-items: center; }
+    .remove-work { position: absolute; top: -4px; right: -4px; width: 44px; display: grid; place-items: center; padding: 0; background: transparent; color: #B91C1C; }
+    .remove-work:hover { background: #FEF2F2; }
+    label { display: block; font-size: 14px; font-weight: 700; }
+    input, textarea { display: block; width: 100%; min-width: 0; min-height: 48px; margin-top: 5px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: white; font: 16px/1.4 "Golos Text", system-ui, sans-serif; }
     textarea { resize: vertical; }
-    fieldset { min-width: 0; border: 1px solid #e5e7eb; border-radius: 12px; padding: 12px; margin: 0 0 12px; }
-    #feedback { margin: 12px 0 0; color: #991b1b; }
+    textarea[name="title"] { field-sizing: content; }
+    .dictation-field { position: relative; }
+    .dictation-field.with-mic textarea { padding-right: 50px; padding-bottom: 16px; }
+    .dictation-mic { position: absolute; bottom: 5px; right: 6px; width: 40px; min-height: 36px; padding: 0; display: grid; place-items: center; }
+    .dictation-mic[aria-pressed="true"] { color: #B91C1C; background: #FEE2E2; }
+    .dictation-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; font-size: 14px; }
+    .dictation-status { color: #4238B9; }
+    .dictation-tools button { min-height: 36px; padding: 4px 8px; }
+    #feedback { margin: 12px 0 0; color: #991B1B; }
+    #refresh { margin-top: 8px; }
     [hidden] { display: none !important; }
-    :focus-visible { outline: 2px solid #635bff; outline-offset: 2px; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    @media (max-width: 470px) { .actions { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
-  <header>scope.diff</header>
+  <header>scope<span>.</span>diff</header>
   <main>
     {% if not document %}
     <article>
       <h1>Ссылка недоступна</h1>
-      <p class="meta">Попросите исполнителя прислать действующую ссылку на предложение.</p>
+      <p class="meta order">Попросите исполнителя прислать действующую ссылку на смету.</p>
     </article>
     {% else %}
     {% set statuses = {
-      "pending": "Ожидает согласования", "editing": "Исполнитель готовит новую версию",
-      "countered": "Встречные условия отправлены", "approved": "Согласовано", "rejected": "Отклонено"
+      "pending": "Ожидает согласования", "editing": "Исполнитель готовит новые условия",
+      "countered": "Изменения отправлены исполнителю",
+      "approved": "Вы согласовали дополнительные работы", "rejected": "Предложение отклонено"
     } %}
-    <article>
-      <p class="meta">{{ document.order_title }} · Версия {{ document.version }}</p>
-      <h1>{{ document.title }}</h1>
-      <p class="status {{ document.status }}">{{ statuses[document.status] }}</p>
-      <section class="section">
-        <h2>Работы и доплаты</h2>
-        {% set totals = namespace(known=0, unknown=0) %}
-        {% for item in document.items %}
-          {% if item.price is none %}
-            {% set totals.unknown = totals.unknown + 1 %}
-          {% else %}
-            {% set totals.known = totals.known + item.price %}
-          {% endif %}
-          <div class="work">
-            <h3>{{ item.title }}</h3>
-            {% if item.description %}<p class="description">{{ item.description }}</p>{% endif %}
-            <p>Доплата {{ item.price | money if item.price is not none else "не определена" }}</p>
-          </div>
-        {% else %}
-          <p class="meta">Работы по этому предложению отсутствуют.</p>
-        {% endfor %}
-        <div class="section">
-          {% if totals.unknown %}
-            {% if totals.unknown < document.items | length %}<p>Известная доплата · {{ totals.known | money }}</p>{% endif %}
-            <p>Итоговая доплата пока не определена.</p>
-          {% else %}
-            <p><strong>Итоговая доплата · {{ totals.known | money }}</strong></p>
-          {% endif %}
-        </div>
-      </section>
-      {% if document.deadline %}<p>Предлагаемый срок · <time datetime="{{ document.deadline }}">{{ document.deadline.strftime("%d.%m.%Y") }}</time></p>{% endif %}
-      {% if document.conditions %}<section class="section"><h2>Условия</h2><p class="description">{{ document.conditions }}</p></section>{% endif %}
-      {% if document.comment %}<section class="section"><h2>Комментарий</h2><p class="description">{{ document.comment }}</p></section>{% endif %}
-      {% if document.can_respond %}
-        <div class="actions">
-          <button type="button" class="primary" id="approve">Согласовать</button>
-          <button type="button" id="edit" aria-expanded="false" aria-controls="counter">Предложить изменения</button>
-        </div>
-        <p class="meta">Ответить может любой обладатель ссылки.</p>
+    <article id="estimate">
+      <h1>{{ estimate_title }}</h1>
+      <p class="meta order">{{ document.order_title }}</p>
+      {% if document.status in ("approved", "countered") %}
+        <p class="result {{ document.status }}" role="status" tabindex="-1">{{ statuses[document.status] }}</p>
+      {% else %}
+        <p class="status">{{ statuses[document.status] }}</p>
       {% endif %}
-      <p id="feedback" role="status" hidden></p>
-      <button type="button" id="refresh" hidden>Обновить документ</button>
+      {% if document.items %}
+        <ol class="works" aria-label="Дополнительные работы">
+          {% for item in document.items %}
+            <li class="work">
+              <div class="work-heading"><h3>{{ item.title }}</h3><p class="price">{{ item.price | work_price }}</p></div>
+              {% if item.description.strip() %}<p class="description">{{ item.description }}</p>{% endif %}
+            </li>
+          {% endfor %}
+        </ol>
+      {% else %}
+        <p class="meta details">Работы по этой смете отсутствуют.</p>
+      {% endif %}
+      <div class="totals">
+        {% if subtotal %}<p class="subtotal">{{ subtotal }}</p>{% endif %}
+        <p><strong>{{ total }}</strong></p>
+      </div>
+      {% if document.deadline %}<section class="details"><h3>Срок</h3><time datetime="{{ document.deadline }}">{{ document.deadline.strftime("%d.%m.%Y") }}</time></section>{% endif %}
+      {% if document.conditions.strip() %}<section class="details"><h3>Дополнительные условия</h3><p class="description">{{ document.conditions }}</p></section>{% endif %}
+      {% if document.comment and document.comment.strip() %}<section class="details"><h3>Комментарий</h3><p class="description">{{ document.comment }}</p></section>{% endif %}
+      {% if document.can_respond %}
+        <div id="response-options">
+          <p class="meta instructions">Проверьте список работ. Если вас всё устраивает, согласуйте предложение. Если нет — предложите свои изменения</p>
+          <div class="actions">
+            <button type="button" class="primary" id="approve">Согласовать</button>
+            <button type="button" id="edit" aria-controls="counter">Предложить изменения</button>
+          </div>
+        </div>
+      {% endif %}
     </article>
     {% if document.can_respond %}
-    <form id="counter" hidden>
-      <h2>Встречные условия</h2>
+    <form id="counter" aria-labelledby="editor-title" hidden>
+      <h2 id="editor-title" tabindex="-1">Предложить изменения</h2>
       <div id="work-list"></div>
-      <p><button type="button" id="add-work">Добавить работу</button></p>
+      <button type="button" id="add-work">＋ Добавить работу</button>
       <label>Срок<input name="deadline" type="date" max="9999-12-31"></label>
-      <label>Условия<textarea name="conditions" maxlength="12000" rows="3"></textarea></label>
-      <label>Комментарий<textarea name="comment" maxlength="12000" rows="3"></textarea></label>
-      <div class="actions">
-        <button class="primary" type="submit">Отправить встречные условия</button>
-        <button type="button" id="cancel">Отмена</button>
-      </div>
+      <div class="dictation-field"><label>Дополнительные условия<textarea name="conditions" maxlength="12000" rows="3" placeholder="Укажите ваши пожелания"></textarea></label></div>
+      <div class="dictation-field"><label>Комментарий<textarea name="comment" maxlength="12000" rows="3"></textarea></label></div>
+      <button class="primary" type="submit">Отправить изменения</button>
+      <button type="button" id="cancel">Вернуться к смете</button>
     </form>
+    <p id="feedback" role="status" tabindex="-1" hidden></p>
+    <button type="button" id="refresh" hidden>Проверить состояние</button>
     <template id="work-row">
       <fieldset>
-        <legend>Работа</legend>
-        <label>Название<input name="title" required maxlength="160"></label>
-        <label>Описание<textarea name="description" maxlength="12000" rows="2"></textarea></label>
-        <label>Доплата, ₽<input name="price" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="16" placeholder="Не определена"></label>
-        <button type="button" class="remove-work">Убрать работу</button>
+        <div class="row-heading">
+          <h3></h3>
+          <button type="button" class="remove-work">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"></path>
+            </svg>
+          </button>
+        </div>
+        <div class="dictation-field"><label>Название<textarea name="title" required maxlength="160" rows="2"></textarea></label></div>
+        <div class="dictation-field"><label>Описание<textarea name="description" maxlength="12000" rows="3"></textarea></label></div>
+        <label>Стоимость, ₽<input name="price" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="16" placeholder="Уточняется"></label>
       </fieldset>
     </template>
     <script type="application/json" id="proposal-data">{{ document.model_dump(mode="json", by_alias=True) | tojson }}</script>
     <script nonce="{{ nonce }}">
       const proposal = JSON.parse(document.getElementById("proposal-data").textContent);
+      const estimate = document.getElementById("estimate");
+      const options = document.getElementById("response-options");
       const approve = document.getElementById("approve");
       const edit = document.getElementById("edit");
       const form = document.getElementById("counter");
@@ -125,100 +159,154 @@
       const template = document.getElementById("work-row");
       const feedback = document.getElementById("feedback");
       const refresh = document.getElementById("refresh");
-      let unavailable = false;
+      const add = document.getElementById("add-work");
+      const submit = form.querySelector('[type="submit"]');
+      const publicPath = "/api/v1/public/" + location.pathname.split("/").pop();
+      let locked = false;
+      let nextRowKey = 0;
+
+      function numberWorks() {
+        Array.from(rows.children).forEach((row, index) => {
+          const heading = row.querySelector("h3");
+          heading.id = "work-heading-" + (index + 1);
+          heading.textContent = "Работа №" + (index + 1);
+          row.setAttribute("aria-labelledby", heading.id);
+          row.querySelector(".remove-work").setAttribute("aria-label", "Удалить работу №" + (index + 1));
+        });
+      }
 
       function addWork(item) {
         const row = template.content.firstElementChild.cloneNode(true);
         row.dataset.itemId = item?.id ?? "";
+        row.dataset.rowKey = String(++nextRowKey);
         row.elements.title.value = item?.title ?? "";
         row.elements.description.value = item?.description ?? "";
         row.elements.price.value = item?.price ?? "";
-        row.querySelector(".remove-work").addEventListener("click", () => row.remove());
+        row.querySelector(".remove-work").addEventListener("click", () => {
+          const next = row.nextElementSibling || row.previousElementSibling;
+          dictation.discard(row);
+          row.remove();
+          numberWorks();
+          (next?.elements.title || add).focus();
+        });
         rows.append(row);
+        dictation.attach(row.elements.title, row.dataset.rowKey);
+        dictation.attach(row.elements.description, row.dataset.rowKey);
         return row;
       }
 
       function showForm(visible) {
+        if (!visible) dictation.discard(form);
         form.hidden = !visible;
-        approve.hidden = visible;
-        edit.hidden = visible;
-        edit.setAttribute("aria-expanded", String(visible));
-        if (visible) {
-          const heading = form.querySelector("h2");
-          heading.tabIndex = -1;
-          heading.focus();
-        } else {
-          edit.focus();
-        }
+        estimate.hidden = visible;
+        (visible ? document.getElementById("editor-title") : edit).focus();
+        window.scrollTo(0, 0);
+        showFeedback("");
       }
 
-      function showFeedback(message, reload = false) {
+      function showFeedback(message, reloadLabel) {
         feedback.textContent = message;
         feedback.hidden = !message;
-        refresh.hidden = !reload;
-        if (message) {
-          feedback.tabIndex = -1;
-          feedback.focus();
-        }
+        refresh.hidden = !reloadLabel;
+        if (reloadLabel) refresh.textContent = reloadLabel;
+        if (message) feedback.focus();
       }
 
       async function sendResponse(action, content) {
-        const controls = Array.from(document.querySelectorAll("#approve, #edit, #counter button, #counter input, #counter textarea"));
+        if (locked || dictation.busy()) return;
+        locked = true;
+        const controls = Array.from(document.querySelectorAll("#response-options button, #counter button, #counter input, #counter textarea"));
         controls.forEach(control => { control.disabled = true; });
-        showFeedback("");
+        showFeedback("Отправляем ответ…");
         try {
-          const token = location.pathname.split("/").pop();
-          // Keep Origin available for verification while omitting the Referer entirely.
-          const response = await fetch("/api/v1/public/" + token + "/respond", {
-            method: "POST", mode: "same-origin", credentials: "omit", redirect: "error",
-            referrer: "", referrerPolicy: "same-origin",
+          const response = await publicPost("/respond", {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action, expectedVersionId: proposal.versionId, content }),
           });
           if (response.ok) {
+            window.scrollTo(0, 0);
             location.reload();
             return;
           }
-          const error = await response.json().catch(() => null);
           if (response.status === 404 || response.status === 409) {
-            unavailable = true;
-            approve.hidden = edit.hidden = form.hidden = true;
-            showFeedback(response.status === 404 ? "Ссылка недоступна." : "Предложение изменилось. Обновите документ, чтобы увидеть актуальные условия.", response.status === 409);
-          } else {
-            showFeedback(error?.error?.message ?? "Не удалось отправить ответ. Попробуйте ещё раз.");
+            options.hidden = form.hidden = true;
+            estimate.hidden = response.status === 404;
+            if (response.status === 404) {
+              showFeedback("Ссылка недоступна. Попросите исполнителя прислать действующую ссылку на смету.");
+            } else {
+              showFeedback("Предложение изменилось. Откройте актуальную смету.", "Открыть актуальную смету");
+            }
+            return;
           }
+          if (response.status >= 500) {
+            showFeedback("Не удалось подтвердить отправку ответа. Проверьте состояние предложения.", "Проверить состояние");
+            return;
+          }
+          const error = await response.json().catch(() => null);
+          showFeedback(error?.error?.message ?? "Не удалось отправить ответ. Попробуйте ещё раз.");
+          locked = false;
+          controls.forEach(control => { control.disabled = false; });
         } catch {
-          showFeedback("Не удалось подтвердить отправку ответа. Обновите документ и проверьте статус.", true);
-        } finally {
-          if (!unavailable) controls.forEach(control => { control.disabled = false; });
+          showFeedback("Не удалось подтвердить отправку ответа. Проверьте состояние предложения.", "Проверить состояние");
         }
       }
 
+      function publicPost(path, options) {
+        // An explicit empty referrer preserves Origin without disclosing the share URL.
+        return fetch(publicPath + path, {
+          method: "POST", mode: "same-origin", credentials: "omit", redirect: "error",
+          referrer: "", referrerPolicy: "same-origin", ...options,
+        });
+      }
+
+      function formContent(forDictation) {
+        const items = [];
+        for (const row of rows.children) {
+          const {title, description, price} = row.elements;
+          const amount = price.value === "" ? null : Number(price.value);
+          if (amount !== null && (!/^[0-9]+$/.test(price.value) || !Number.isSafeInteger(amount))) {
+            throw new Error("Укажите целую стоимость в рублях или оставьте поле стоимости пустым.");
+          }
+          if (!forDictation && !title.value.trim()) throw new Error("Укажите название каждой работы.");
+          const item = {
+            id: row.dataset.itemId || null, title: forDictation ? title.value : title.value.trim(),
+            description: description.value, price: amount,
+          };
+          if (forDictation) item.rowKey = row.dataset.rowKey;
+          items.push(item);
+        }
+        return {
+          items, deadline: form.elements.deadline.value || null,
+          conditions: form.elements.conditions.value, comment: form.elements.comment.value || null,
+        };
+      }
+
+      {% include "public_dictation.js" %}
+
       for (const item of proposal.items) addWork(item);
+      numberWorks();
       form.elements.deadline.value = proposal.deadline ?? "";
       form.elements.conditions.value = proposal.conditions;
       form.elements.comment.value = proposal.comment ?? "";
+      dictation.attach(form.elements.conditions, null);
+      dictation.attach(form.elements.comment, null);
       refresh.addEventListener("click", () => location.reload());
       approve.addEventListener("click", () => sendResponse("approve"));
       edit.addEventListener("click", () => showForm(true));
       document.getElementById("cancel").addEventListener("click", () => showForm(false));
-      document.getElementById("add-work").addEventListener("click", () => addWork().elements.title.focus());
+      add.addEventListener("click", () => {
+        const row = addWork();
+        numberWorks();
+        row.elements.title.focus();
+      });
       form.addEventListener("submit", event => {
         event.preventDefault();
-        const items = [];
-        for (const row of rows.querySelectorAll("fieldset")) {
-          const {title, description, price} = row.elements;
-          const amount = price.value === "" ? null : Number(price.value);
-          if (!title.value.trim() || (amount !== null && !Number.isSafeInteger(amount))) {
-            showFeedback("Укажите название каждой работы и целую доплату в рублях. Поле доплаты можно оставить пустым.");
-            return;
-          }
-          items.push({ id: row.dataset.itemId || null, title: title.value.trim(), description: description.value, price: amount });
+        if (locked || dictation.busy()) return;
+        try {
+          sendResponse("counter", formContent(false));
+        } catch (error) {
+          showFeedback(error.message);
         }
-        sendResponse("counter", {
-          items, deadline: form.elements.deadline.value || null,
-          conditions: form.elements.conditions.value, comment: form.elements.comment.value || null,
-        });
       });
     </script>
     {% endif %}

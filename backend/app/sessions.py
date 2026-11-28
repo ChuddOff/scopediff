@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
+from sqlalchemy.engine import Engine
 
 from app.db import Database
 from app.errors import SERVICE_UNAVAILABLE, VALIDATION_ERROR, ApiError, ApiException
@@ -86,14 +87,18 @@ def client_ip(request: Request) -> str:
     return str(address)
 
 
+def find_session(database: Engine, token: str) -> UUID | None:
+    token_hash = sha256(token.encode()).digest()
+    with database.connect() as connection:
+        return connection.scalar(select(sessions.c.id).where(sessions.c.token_hash == token_hash))
+
+
 def require_session(
     database: Database,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> UUID:
     if credentials is not None:
-        token_hash = sha256(credentials.credentials.encode()).digest()
-        with database.connect() as connection:
-            session_id = connection.scalar(select(sessions.c.id).where(sessions.c.token_hash == token_hash))
+        session_id = find_session(database, credentials.credentials)
         if session_id is not None:
             return session_id
 

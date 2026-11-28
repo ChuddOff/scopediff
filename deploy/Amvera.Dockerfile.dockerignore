@@ -1,0 +1,14 @@
+**
+!deploy/
+!deploy/Amvera.Dockerfile
+!backend/
+!backend/requirements.txt
+!backend/alembic.ini
+!backend/app/
+!backend/app/**
+!backend/migrations/
+!backend/migrations/**
+**/__pycache__/
+**/.env*
+**/*.key
+**/*.pem

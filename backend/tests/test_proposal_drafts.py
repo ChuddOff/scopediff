@@ -375,7 +375,7 @@ def test_openapi_matches_proposal_contract():
     order_paths = schema["paths"][f"{ORDERS}/{{order_id}}/proposals"]
     form = order_paths["post"]["requestBody"]["content"]["multipart/form-data"]["schema"]
     assert form["anyOf"] == [{"required": ["text"]}, {"required": ["files"]}]
-    assert form["properties"]["files"]["maxItems"] == 3
+    assert form["properties"]["files"]["maxItems"] == 10
     assert {"201", "400", "401", "404", "409", "413", "422", "429", "502", "503"} == order_paths["post"]["responses"].keys()
     detail = schema["paths"][f"{API}/proposals/{{proposal_id}}"]["get"]
     for path in (*order_paths.values(), detail):
