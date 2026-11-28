@@ -64,6 +64,8 @@ Remove-Variable scopeDiffPasswordLine, scopeDiffPassword
 
 ## Подключение каталога в мобильном приложении
 
+Для браузерного предпросмотра LeCodes задайте `CORS_ALLOWED_ORIGINS` в окружении API. Возьмите точное значение заголовка `Origin` из `Network → session (OPTIONS) → Headers → Request Headers` в браузере. Если разрешённых origin несколько, перечислите их через запятую. В Amvera добавьте эту переменную во вкладке «Переменные» проекта и запустите контейнер с обновлённым кодом. FastAPI вернёт `200` и заголовок `Access-Control-Allow-Origin` на предварительный запрос с разрешённого origin. [Переменные Amvera](https://docs.amvera.ru/applications/configuration/variables.html)
+
 Проверенный локальный адрес API — `http://127.0.0.1:8000/api/v1`. Маршруты можно вызвать из Swagger UI по адресу `http://127.0.0.1:8000/docs`.
 
 | Запрос | Тело запроса | Успешный ответ |
