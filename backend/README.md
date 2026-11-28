@@ -1,6 +1,6 @@
 # Бэкенд ScopeDiff
 
-Андрей ведёт серверную часть в ветке `backend`. Сервер предоставляет анонимные сессии, каталог услуг, заказы, AI-импорт из текста и скриншотов, диктовку поля, предложения с историей версий и ручным согласованием, экспорт в PDF. [Спецификация API](../shared/api.md) · [Типы](../shared/types.ts)
+Андрей ведёт серверную часть в ветке `backend`. Сервер предоставляет анонимные сессии, каталог услуг, заказы, AI-импорт из текста и скриншотов, транскрипцию и диктовку, предложения с историей версий, интерактивное согласование, PDF и события WSS. [Спецификация API](../shared/api.md) · [Типы](../shared/types.ts)
 
 ## Размещение файлов
 
@@ -11,56 +11,31 @@
 | `local-work/` | Личный трекер, шаблоны, постановки и отчёты. Доступны в рабочей копии Андрея |
 | `app/`, `migrations/`, `tests/` | Приложение, окружение Alembic и тесты |
 | `requirements.txt`, `requirements-dev.txt`, `alembic.ini` | Зависимости для запуска и тестов, настройки Alembic |
-| `Dockerfile`, `.dockerignore`, `compose.yaml` | Сборка образа и локальный запуск API с PostgreSQL. `Dockerfile` и `compose.yaml` хранятся в рабочей копии Андрея. |
+| `../amvera.yaml`, `../deploy/Amvera.Dockerfile` | Сборка и запуск релизного образа из корня Git |
 
 ## Локальный запуск из PowerShell
 
-Из корня репозитория выполните команды с запущенным Docker Desktop. Локальный пароль Compose хранится в `backend/.env.local`. Если контейнер PostgreSQL уже существует, команда берёт его действующий пароль. Для анализа правок добавьте `DEEPSEEK_API_KEY` в `backend/.env`. Если файла ещё нет, начните с `.env.example`. [Ключи DeepSeek API](https://platform.deepseek.com/api_keys)
+Из чистого checkout соберите релизный образ. Для запуска подготовьте отдельную тестовую PostgreSQL, доступную из контейнера. В локальном `backend/.env` укажите `DATABASE_URL` для контейнера. Для AI задайте `DEEPSEEK_API_KEY`, для внешних ссылок — `PUBLIC_API_BASE_URL` и `PDF_SIGNING_KEY`. Список переменных есть в [примере окружения](.env.example).
+
+```powershell
+docker build -f deploy/Amvera.Dockerfile -t scopediff-backend-release .
+docker run --rm --env-file backend/.env -p 127.0.0.1:8000:8000 scopediff-backend-release
+```
+
+Health доступен по `http://127.0.0.1:8000/api/v1/health`, OpenAPI — по `http://127.0.0.1:8000/openapi.json`. Команда запуска применяет миграции до старта API. При недоступной базе работающий API возвращает `503 SERVICE_UNAVAILABLE`.
+
+Для тестов установите Python 3.12 и FFmpeg. В текущем окружении PowerShell задайте `DATABASE_URL` отдельной тестовой PostgreSQL, доступной с хоста. Интеграционные тесты создают и удаляют временные схемы.
 
 ```powershell
 Set-Location .\backend
 py -3.12 -m venv .venv
 & .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-if (!(Test-Path -LiteralPath '.env')) {
-    Copy-Item -LiteralPath '.env.example' -Destination '.env'
-}
-if (!(Test-Path -LiteralPath '.env.local')) {
-    $scopeDiffDbContainer = docker ps -aq --filter 'name=^/scopediff-stage0-db-1$'
-    if ($scopeDiffDbContainer) {
-        docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' $scopeDiffDbContainer |
-            Where-Object { $_ -like 'POSTGRES_PASSWORD=*' } |
-            Set-Content -LiteralPath '.env.local' -Encoding ascii
-    } elseif (docker volume ls -q --filter 'name=^scopediff-stage0_db_data$') {
-        throw 'Укажите действующий пароль локального тома в .env.local как POSTGRES_PASSWORD.'
-    } else {
-        & .\.venv\Scripts\python.exe -c "from pathlib import Path; from secrets import token_hex; Path('.env.local').open('x', encoding='ascii').write('POSTGRES_PASSWORD=' + token_hex(24) + '\n')"
-    }
-}
-docker compose --env-file .env --env-file .env.local up -d --wait db
-docker compose --env-file .env --env-file .env.local build api
-docker compose --env-file .env --env-file .env.local run --rm --no-deps api python -m alembic upgrade head
-docker compose --env-file .env --env-file .env.local up -d --wait api
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
-```
-
-Ожидаемый ответ `200 {"status":"ok"}`. При недоступности базы API возвращает `503` с кодом `SERVICE_UNAVAILABLE`. Схема доступна по `http://127.0.0.1:8000/openapi.json`. API и PostgreSQL опубликованы только на loopback, порты `8000` и `54328` соответственно.
-
-Чтобы выполнить тесты и проверить Alembic из Windows, настройте подключение к локальному PostgreSQL. Интеграционные тесты создают и удаляют временные схемы.
-
-```powershell
-$scopeDiffPasswordLine = Get-Content -LiteralPath '.env.local' | Where-Object { $_ -like 'POSTGRES_PASSWORD=*' } | Select-Object -First 1
-$scopeDiffPassword = [uri]::EscapeDataString($scopeDiffPasswordLine.Substring('POSTGRES_PASSWORD='.Length))
-$env:DATABASE_URL = "postgresql+psycopg://scopediff:${scopeDiffPassword}@127.0.0.1:54328/scopediff"
-Remove-Variable scopeDiffPasswordLine, scopeDiffPassword
-
 & .\.venv\Scripts\python.exe -m pip check
-& .\.venv\Scripts\python.exe -m pytest -q
-& .\.venv\Scripts\python.exe -m alembic current
+& .\.venv\Scripts\python.exe -m pytest -q -rs
+& .\.venv\Scripts\python.exe -m alembic heads
 ```
 
-Без `DATABASE_URL` проверки с настоящим PostgreSQL пропускаются. После применения миграций ожидаемая ревизия Alembic — `0004_public_approval (head)`. Чтобы обновить только образ API, выполните `docker compose --env-file .env --env-file .env.local build api`.
-
-Для остановки выполните `docker compose --env-file .env --env-file .env.local down`. Команда сохраняет именованный том `scopediff-stage0_db_data`.
+Ожидаемый head — `0004_public_approval`. Без `DATABASE_URL` pytest пропускает PostgreSQL-проверки.
 
 ## Подключение каталога в мобильном приложении
 
@@ -77,7 +52,7 @@ Remove-Variable scopeDiffPasswordLine, scopeDiffPassword
 | `PATCH /services/{id}` | Например, `{"name":"Монтаж видео"}` | `200`, объект с обновлённым названием и сохранённым описанием |
 | `DELETE /services/{id}` | — | `204`, пустое тело |
 
-На первом запуске вызовите `POST /session` и сохраните `token` в `localStorage`. Передавайте `Authorization: Bearer <token>` в каждом запросе каталога. Первый `GET /services` вернёт `[]`. После успешного `POST /services` возьмите `id` из ответа для `GET`, `PATCH` и `DELETE`. Каждый объект услуги содержит `id`, `name` и `description`. При повторном запуске используйте сохранённый токен. При сетевой ошибке или `503` сохраните токен и покажите ошибку подключения.
+При первом запуске вызовите `POST /session` и сохраните `token` в `localStorage`. Передавайте `Authorization: Bearer <token>` в каждом запросе каталога. Первый `GET /services` вернёт `[]`. После успешного `POST /services` возьмите `id` из ответа для `GET`, `PATCH` и `DELETE`. Каждый объект услуги содержит `id`, `name` и `description`. При повторном запуске используйте сохранённый токен. При сетевой ошибке или `503` сохраните токен и покажите ошибку подключения.
 
 Ошибка имеет форму `{"error":{"code":"…","message":"…"}}`. Недействительный Bearer даёт `401 UNAUTHORIZED`, чужой или отсутствующий UUID — `404 NOT_FOUND`, невалидные данные — `422 VALIDATION_ERROR`. `POST /session` ограничен `SESSION_RATE_LIMIT_PER_HOUR` (по умолчанию 10 запросов на IP за скользящий час). Ответ `429 RATE_LIMITED` содержит `Retry-After` в секундах. Счётчик ведётся в одном процессе и сбрасывается при его перезапуске.
 
@@ -145,11 +120,11 @@ curl.exe -H "Authorization: Bearer $scopeDiffToken" `
     "http://127.0.0.1:8000/api/v1/orders/$scopeDiffOrderId/proposals"
 ```
 
-Перед отправкой предупредите пользователя, что текст, скриншоты и контекст заказа передаются DeepSeek и могут содержать персональные данные. Можно передать текст до 12000 символов и до трёх изображений PNG, JPEG или WebP по 5 MiB каждое. Добавляйте каждое изображение в повторяющееся поле `files` и передавайте `FormData` без явно заданного `Content-Type`. Пустой ввод или отсутствие конкретных пожеланий даёт `422 VALIDATION_ERROR`. После `201` откройте документ из `proposal` и `version`. При повторном входе возьмите ID из `GET /orders/{id}` и загрузите документ через `GET /proposals/{id}`. Отображайте цену `null` как неизвестную и `0` как явно бесплатную работу.
+Перед отправкой предупредите пользователя, что текст, скриншоты и контекст заказа передаются DeepSeek и могут содержать персональные данные. Можно передать текст до 12000 символов и до десяти изображений PNG, JPEG или WebP по 5 МиБ каждое, до 9 500 000 байт суммарно и 10 000 000 байт на всё тело multipart. Добавляйте каждое изображение в повторяющееся поле `files` и передавайте `FormData` без явно заданного `Content-Type`. Пустой ввод или отсутствие конкретных пожеланий даёт `422 VALIDATION_ERROR`. После `201` откройте документ из `proposal` и `version`. При повторном входе возьмите ID из `GET /orders/{id}` и загрузите документ через `GET /proposals/{id}`. Отображайте цену `null` как неизвестную и `0` как явно бесплатную работу.
 
 При `409 OPEN_PROPOSAL_EXISTS` обновите карточку и откройте сохранённое предложение. Этот же конфликт возможен при попытке завершить заказ. При `409 ORDER_CHANGED` обновите контекст заказа и сохраните текст, чтобы пользователь мог повторить анализ. `409 INVALID_STATE` означает, что заказ завершён. При `429 RATE_LIMITED` ориентируйтесь на `Retry-After` в секундах. При `502 AI_FAILED` покажите сообщение API и сохраните ввод. При таймауте клиента обновите карточку перед повторной отправкой.
 
-Модель `deepseek-flash` вызывается в режиме JSON без thinking. Без `DEEPSEEK_API_KEY` запрос анализа вернёт `502`, health, чтение и ручные операции с заказами доступны. Серверный таймаут включает обе попытки и задаётся переменной `AI_TIMEOUT_SECONDS` (30 секунд по умолчанию). Для успешно отправленного запроса с недопустимым ответом допустим один повтор. [JSON Output](https://api-docs.deepseek.com/guides/json_mode/) · [Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/)
+Для текстового анализа сервер использует JSON-режим DeepSeek без thinking. Без `DEEPSEEK_API_KEY` запрос анализа вернёт `502`, health, чтение и ручные операции с заказами доступны. Серверный таймаут включает обе попытки и задаётся переменной `AI_TIMEOUT_SECONDS` (30 секунд по умолчанию). Для успешно отправленного запроса с недопустимым ответом допустим один повтор. [JSON Output](https://api-docs.deepseek.com/guides/json_mode/) · [Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/)
 
 | Переменная | Лимит по умолчанию |
 |---|---|
@@ -217,26 +192,31 @@ curl.exe -H "Authorization: Bearer $scopeDiffToken" `
 
 ## Импорт, диктовка и PDF в мобильном клиенте
 
-`POST /services/import` возвращает сохранённый массив услуг, `POST /orders/import` — заказ и при наличии новых пожеланий черновик с версией. Оба маршрута принимают тот же `FormData`, что и создание предложения. В импорт заказа можно добавить `serviceId`. Диктовка отправляет распознанный текст JSON-запросом `POST /ai/enhance-description` и подставляет ответ `text` в поле формы. [Контракт с полями и кодами ответов](../shared/api.md#3-ai-операции)
+`POST /services/import` возвращает сохранённый массив услуг, `POST /orders/import` — заказ и при наличии новых пожеланий черновик с версией. Оба маршрута принимают тот же `FormData`, что и создание предложения. В импорт заказа можно добавить `serviceId`. Транскрипция принимает один файл `audio` длительностью до 120 секунд через `POST /ai/transcribe`. Диктовка отправляет распознанный текст JSON-запросом `POST /ai/enhance-description` и подставляет ответ `text` в поле формы. [Контракт с полями и кодами ответов](../shared/api.md#3-ai-операции)
 
 Для прямой загрузки PDF используйте `GET /versions/{id}/pdf` с Bearer. Для внешнего браузера запросите `POST /versions/{id}/pdf-link` с Bearer и возьмите `url` из ответа. Если текущая версия черновая, вызовите `publish` с `format: "pdf"`, затем откройте полученный `url`. Ссылка действует десять минут.
 
-Задайте `PUBLIC_API_BASE_URL` как фактический HTTPS-адрес API с `/api/v1`. Его используют PDF и интерактивные ссылки. Для `PDF_SIGNING_KEY` используйте случайный секрет, например значение от `secrets.token_urlsafe(48)`. Задайте его в окружении Render или локальном файле окружения Compose. Параметры должны быть одинаковыми у всех процессов, обслуживающих один адрес. Сохраняйте `--no-access-log` при запуске Uvicorn. На прокси исключите пути `/share/{token}` и `/api/v1/public/{token}…` из журналов запросов или скрывайте в них токен. [Журналы HTTP на Render](https://render.com/docs/logging#http-request-logs)
+## Выпуск на Amvera
 
-## Миграция на Render
+Источник релиза — проверенный коммит удалённой `main` GitHub. Собирайте из корня репозитория по [amvera.yaml](../amvera.yaml) и [deploy/Amvera.Dockerfile](../deploy/Amvera.Dockerfile). Контейнер устанавливает FFmpeg, выполняет `alembic upgrade head` и запускает Uvicorn на `0.0.0.0:8000` с одним worker и транспортом `websockets`. Проект `msk1/scopediff-api` использует одну реплику для доставки событий между подключениями владельца и учёта лимитов в процессе.
 
-У сервиса `scopediff-stage0-api` из этапа 0 корневой каталог `backend`, Build Command — `pip install -r requirements.txt`, Health Check Path — `/api/v1/health`. Для Free Web Service выполните миграцию в Start Command. `DATABASE_URL` берётся из уже настроенного окружения сервиса. Для AI добавьте `DEEPSEEK_API_KEY` в Environment сервиса.
+Настройки действующего проекта задаются в переменных запуска Amvera.
 
-```sh
-python -m alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port "$PORT" --workers 1 --no-proxy-headers --no-access-log
-```
+| Имя | Назначение |
+|---|---|
+| `DATABASE_URL` | Секрет подключения к существующей PostgreSQL |
+| `DEEPSEEK_API_KEY` | Секрет для серверных AI-вызовов |
+| `PDF_SIGNING_KEY` | Секрет подписи временных PDF-ссылок |
+| `PUBLIC_API_BASE_URL` | `https://scopediff-api-andor.msk1.amvera.tech/api/v1` |
+| `CORS_ALLOWED_ORIGINS` | Точные браузерные origin через запятую |
+| `SESSION_RATE_LIMIT_PER_HOUR`, `AI_RATE_LIMIT_*`, `AI_MAX_CONCURRENT_PER_SESSION`, `AI_TIMEOUT_SECONDS` | Настройки лимитов и таймаута при необходимости |
 
-На Render лимит использует `CF-Connecting-IP`, который выставляет входящий прокси Cloudflare. Флаг `--no-proxy-headers` отключает обработку `X-Forwarded-For` в Uvicorn. В локальном режиме лимит использует адрес ASGI-соединения. [Переменные Render](https://render.com/docs/environment-variables) · [Заголовки Cloudflare](https://developers.cloudflare.com/fundamentals/reference/http-headers/)
+При выкладке сохраните подключение к БД и ключ PDF-подписи. Подтвердите совместимость миграций с предыдущей рабочей ревизией. Передайте релизное дерево в `master` проекта Amvera и запишите соответствие SHA GitHub и Amvera. Дождитесь завершения сборки и запуска нового образа. [Развёртывание через Git в Amvera](https://docs.amvera.ru/applications/git/main-origin.html)
 
-После публикации нужного коммита в ветке `backend` выберите **Manual Deploy → Deploy latest commit**. Проверьте успешный запуск, health и наличие `/api/v1/session`, `/api/v1/services` и `/api/v1/orders` во внешнем OpenAPI. Затем повторите сценарий каталога и ручных заказов по внешнему HTTPS-адресу. [Режимы и этапы деплоя Render](https://render.com/docs/deploys)
+Проверьте внешний health и OpenAPI. Подключитесь к `wss://scopediff-api-andor.msk1.amvera.tech/api/v1/ws`, отправьте первым кадром `{"type":"auth","token":"<токен сессии>"}` и сверьте событие согласования с REST. Для браузерной сборки повторите CORS preflight с её фактическим `Origin`. Сохраняйте `--no-access-log` и скрывайте токены ссылок в журналах прокси. [Health](https://scopediff-api-andor.msk1.amvera.tech/api/v1/health) · [OpenAPI](https://scopediff-api-andor.msk1.amvera.tech/openapi.json) · [Контракт WSS](../shared/api.md#обновление-заказа-по-wss)
 
 ## Работа с задачами
 
 Один чат ведёт одну порученную задачу. Точка входа на машине Андрея — `backend/local-work/TRACKER.md`; путь к конкретной постановке передаётся в чат. После обычного клонирования локальные материалы доступны только при отдельном переносе из исходной рабочей копии.
 
-[Порядок работы агента](AGENTS.md) · [Обзор проекта](../README.md)
+[Порядок работы агента](AGENTS.md)

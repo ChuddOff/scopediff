@@ -67,6 +67,15 @@ export interface Proposal {
 export interface ProposalDetail { proposal: Proposal; versions: ProposalVersion[]; }
 export interface OrderDetail { order: Order; proposals: Proposal[]; }
 export interface OrderImportResult { order: Order; proposal: Proposal | null; version: ProposalVersion | null; }
+export interface AiMultipartInput<FilePart> {
+  text?: string;
+  /** Append up to 10 binary parts as "files" in array order. Each is at most 5_242_880 bytes, 9_500_000 total. */
+  files?: readonly FilePart[];
+}
+export interface OrderImportInput<FilePart> extends AiMultipartInput<FilePart> {
+  serviceId?: ID;
+}
+export interface ReviseProposalInput<FilePart> extends AiMultipartInput<FilePart>, VersionAction {}
 export interface EnhanceDescriptionInput {
   kind: 'service' | 'order' | 'change_item' | 'conditions';
   title: string;
@@ -105,3 +114,48 @@ export interface PublicCounterContent {
 export type PublicResponse =
   | (VersionAction & { action: 'approve' })
   | (VersionAction & { action: 'counter'; content: PublicCounterContent });
+
+export type PublicDictationField =
+  | { name: 'title' | 'description'; rowKey: string }
+  | { name: 'conditions' | 'comment'; rowKey: null };
+export interface PublicDictationRow {
+  rowKey: string;
+  id: ID | null;
+  title: string;
+  description: string;
+  price: number | null;
+}
+export interface PublicDictationInput extends VersionAction {
+  field: PublicDictationField;
+  form: Omit<PublicCounterContent, 'items'> & { items: PublicDictationRow[] };
+}
+/** Multipart payload is JSON.stringify(PublicDictationInput). */
+export interface PublicTranscribeInput<FilePart> { payload: string; audio: FilePart; }
+export interface PublicEnhanceInput { payload: PublicDictationInput; dictation: string; }
+export interface PublicDictationResult { text: string; }
+
+/** POST /ai/transcribe also accepts the four enhance-description kinds. */
+export type TranscribeKind =
+  | 'service_import' | 'order_import' | 'proposal_create' | 'proposal_revise'
+  | EnhanceDescriptionInput['kind'] | 'comment';
+
+/** Multipart field values. FilePart is the host's binary file type. */
+export interface TranscribeInput<FilePart> {
+  kind: TranscribeKind;
+  title: string;
+  context: string;
+  currentText: string;
+  audio: FilePart;
+}
+export interface TranscribeResult { text: string; }
+
+/** First WSS text message after open. */
+export interface WsAuth { type: 'auth'; token: string; }
+export interface ProposalEvent {
+  type: 'proposal.countered' | 'proposal.approved';
+  eventId: ID;
+  orderId: ID;
+  proposalId: ID;
+  versionId: ID;
+  occurredAt: Timestamp;
+}

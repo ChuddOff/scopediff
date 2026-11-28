@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import ai, ai_routes, orders, pdf, proposals, public_approval, services, sessions
+from app import ai, ai_routes, orders, pdf, proposal_events, proposals, public_approval, public_dictation, services, sessions
 from app.db import Database, create_database_engine
 from app.errors import SERVICE_UNAVAILABLE, ApiException
 
@@ -34,9 +34,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         analyzer = ai.ChangesAnalyzer()
         app.state.changes_analyzer = analyzer
+        app.state.proposal_connections = proposal_events.ProposalConnections()
         try:
             yield
         finally:
+            app.state.proposal_connections.close()
             await analyzer.close()
     finally:
         engine.dispose()
@@ -59,8 +61,10 @@ app.include_router(ai_routes.router, prefix="/api/v1")
 app.include_router(services.router, prefix="/api/v1")
 app.include_router(orders.router, prefix="/api/v1")
 app.include_router(proposals.router, prefix="/api/v1")
+app.include_router(proposal_events.router, prefix="/api/v1")
 app.include_router(pdf.router, prefix="/api/v1")
 app.include_router(public_approval.router)
+app.include_router(public_dictation.router)
 
 
 @app.exception_handler(ApiException)
