@@ -1,0 +1,9 @@
+meta:
+  environment: docker
+  toolchain:
+    name: docker
+    version: "20"
+build:
+  dockerfile: deploy/Amvera.Dockerfile
+run:
+  containerPort: 8000

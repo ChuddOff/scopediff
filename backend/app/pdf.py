@@ -19,11 +19,12 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import CondPageBreak, Paragraph, SimpleDocTemplate
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table
 from sqlalchemy import select
 
 from app.db import Database
 from app.errors import SERVICE_UNAVAILABLE, VALIDATION_ERROR, ApiError, ApiException
+from app.estimate import ESTIMATE_TITLE, estimate_totals, work_price
 from app.models import orders, proposal_versions, proposals
 from app.proposals import ProposalVersion
 from app.public_links import public_api_base_url
@@ -44,10 +45,20 @@ pdfmetrics.registerFont(TTFont(BOLD, str(FONT_DIR / "golos-text-700.ttf")))
 # ReportLab's registered TrueType fonts keep mutable document state.
 RENDER_LOCK = Lock()
 
-BODY = ParagraphStyle("body", fontName=FONT, fontSize=11, leading=16, textColor=HexColor("#111827"), spaceAfter=7)
-TITLE = ParagraphStyle("title", parent=BODY, fontName=BOLD, fontSize=24, leading=30, spaceAfter=12, keepWithNext=True)
-META = ParagraphStyle("meta", parent=BODY, fontSize=10, leading=14, textColor=HexColor("#4B5563"))
-HEADING = ParagraphStyle("heading", parent=BODY, fontName=BOLD, spaceBefore=12)
+INK = HexColor("#111827")
+MUTED = HexColor("#4B5563")
+LINE = HexColor("#DFE2EA")
+BODY = ParagraphStyle("body", fontName=FONT, fontSize=10.5, leading=15, textColor=INK)
+TITLE = ParagraphStyle("title", parent=BODY, fontName=BOLD, fontSize=25, leading=31, spaceAfter=9, keepWithNext=True)
+BRAND = ParagraphStyle("brand", parent=BODY, fontName=BOLD, fontSize=17, leading=22, spaceAfter=6)
+META = ParagraphStyle("meta", parent=BODY, fontSize=9.5, leading=14, textColor=MUTED, spaceAfter=13)
+ORDER = ParagraphStyle("order", parent=BODY, fontSize=12, leading=17, spaceAfter=20)
+HEADING = ParagraphStyle("heading", parent=BODY, fontName=BOLD, keepWithNext=True, spaceAfter=4, spaceBefore=13)
+WORK = ParagraphStyle("work", parent=BODY, fontName=BOLD, spaceAfter=3)
+DESCRIPTION = ParagraphStyle("description", parent=BODY, fontSize=9.5, leading=14, textColor=MUTED)
+HEADER = ParagraphStyle("header", parent=DESCRIPTION, fontName=BOLD)
+PRICE = ParagraphStyle("price", parent=DESCRIPTION, alignment=2, fontName=BOLD, textColor=INK)
+TOTAL = ParagraphStyle("total", parent=BODY, fontName=BOLD, fontSize=12, leading=17)
 
 
 class PdfResponse(Response):
@@ -117,55 +128,69 @@ def read_document(database: Database, version_id: UUID, session_id: UUID | None 
     return PdfDocument(row["order_title"], version)
 
 
-def money(price: int) -> str:
-    return f"{price:,}".replace(",", "\u00a0") + "\u00a0₽"
-
-
 def render_pdf(document: PdfDocument) -> bytes:
     version = document.version
     buffer = BytesIO()
     pdf = SimpleDocTemplate(
-        buffer, pagesize=A4, leftMargin=48, rightMargin=48, topMargin=49, bottomMargin=52,
-        title=version.title, author="ScopeDiff",
+        buffer, pagesize=A4, leftMargin=42, rightMargin=42, topMargin=40, bottomMargin=56,
+        title=ESTIMATE_TITLE, author="ScopeDiff",
     )
-    story = []
 
-    def paragraph(value: str, style: ParagraphStyle = BODY) -> None:
-        if value.strip():
-            block = Paragraph("<br/>".join(escape(line) for line in value.splitlines()), style)
-            if style is HEADING:
-                # Reserve space for the first lines without pulling a long paragraph to the next page.
-                _, height = block.wrap(pdf.width - 12, pdf.height)
-                story.append(CondPageBreak(style.spaceBefore + height + style.spaceAfter + 2 * BODY.leading))
-            story.append(block)
+    def paragraph(value: str, style: ParagraphStyle = BODY) -> Paragraph:
+        return Paragraph("<br/>".join(escape(line) for line in value.splitlines()), style)
 
-    paragraph(version.title, TITLE)
-    paragraph(f"Заказ: {document.order_title}", META)
-    paragraph(f"Версия {version.version} · {version.created_at:%d.%m.%Y}", META)
+    story = [
+        Paragraph('scope<font color="#635BFF">.</font>diff', BRAND),
+        paragraph(f"Дата формирования: {version.created_at:%d.%m.%Y}", META),
+        paragraph(ESTIMATE_TITLE, TITLE),
+        paragraph(document.order_title, ORDER),
+    ]
+    width = pdf.width - 12  # SimpleDocTemplate's frame pads both sides by six points.
+    number_width, price_width = 36, 137
+    rows = [[paragraph("№", HEADER), paragraph("Наименование работ", HEADER), paragraph("Стоимость", PRICE)]]
     for number, item in enumerate(version.items, 1):
-        paragraph(f"{number}. {item.title}", HEADING)
-        paragraph(item.description)
-        price = money(item.price) if item.price is not None else "не определена"
-        paragraph(f"Доплата: {price}")
+        work = [paragraph(item.title, WORK)]
+        if item.description.strip():
+            work.append(paragraph(item.description, DESCRIPTION))
+        rows.append([paragraph(str(number), DESCRIPTION), work, paragraph(work_price(item.price), PRICE)])
 
-    prices = [item.price for item in version.items if item.price is not None]
-    if len(prices) == len(version.items):
-        paragraph(f"Итоговая доплата: {money(sum(prices))}", HEADING)
+    if version.items:
+        story.append(Table(rows, colWidths=[number_width, width - number_width - price_width, price_width],
+                           repeatRows=1, splitInRow=1, style=[
+                               ("BACKGROUND", (0, 0), (-1, 0), HexColor("#F5F6F8")),
+                               ("GRID", (0, 0), (-1, -1), 0.5, LINE),
+                               ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                               ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                               ("TOPPADDING", (0, 0), (-1, -1), 9),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
+                           ]))
     else:
-        if prices:
-            paragraph(f"Известная доплата: {money(sum(prices))}", HEADING)
-        paragraph("Итоговая доплата пока не определена.")
+        story.append(paragraph("Работы по этой смете отсутствуют.", DESCRIPTION))
+
+    subtotal, total = estimate_totals(item.price for item in version.items)
+    amounts = [paragraph(total, TOTAL)]
+    if subtotal:
+        amounts.insert(0, paragraph(subtotal, DESCRIPTION))
+    story.extend([Spacer(1, 13), Table([[amounts]], colWidths=[width], style=[
+        ("BACKGROUND", (0, 0), (-1, -1), HexColor("#EEEDFF")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 12),
+        ("TOPPADDING", (0, 0), (-1, -1), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+    ])])
     if version.deadline:
-        paragraph(f"Новый срок: {version.deadline:%d.%m.%Y}")
+        story.extend([paragraph("Срок", HEADING), paragraph(f"{version.deadline:%d.%m.%Y}")])
     if version.conditions.strip():
-        paragraph("Дополнительные условия", HEADING)
-        paragraph(version.conditions)
+        story.extend([paragraph("Дополнительные условия", HEADING), paragraph(version.conditions)])
 
     def footer(canvas, doc):
-        canvas.setFillColor(HexColor("#4B5563"))
+        canvas.setStrokeColor(LINE)
+        canvas.setLineWidth(0.5)
+        canvas.line(48, 44, A4[0] - 48, 44)
+        canvas.setFillColor(MUTED)
         canvas.setFont(FONT, 9)
-        canvas.drawString(54, 31, "scope.diff")
-        canvas.drawRightString(A4[0] - 54, 31, str(doc.page))
+        canvas.drawString(48, 29, "Документ сформирован в ScopeDiff")
+        canvas.drawRightString(A4[0] - 48, 29, str(doc.page))
 
     with RENDER_LOCK:
         pdf.build(story, onFirstPage=footer, onLaterPages=footer)

@@ -6,11 +6,12 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Body, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
+from anyio import fail_after
 from starlette.datastructures import MutableHeaders
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -18,8 +19,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app import ai, orders
 from app.db import Database
 from app.errors import SERVICE_UNAVAILABLE, VALIDATION_ERROR, ApiError, ApiException
+from app.estimate import ESTIMATE_TITLE, estimate_totals, work_price
 from app.models import orders as order_table
 from app.models import proposal_versions, proposals
+from app.proposal_events import EventType, notify_after_commit
 from app.proposals import (
     ChangeItem, ProposalState, ProposalVersion, VersionAction, apply_approval, lock_matching_proposal,
     require_order_revision, require_status, require_version, update_proposal_state,
@@ -30,6 +33,8 @@ from app.sessions import RateLimiter, client_ip
 router = APIRouter(tags=["Public approval"])
 token_pattern = re.compile(r"[A-Za-z0-9_-]{43}")
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_DICTATION_JSON_BYTES = 512_000
+dictation_path = re.compile(r"/api/v1/public/[^/]+/ai/(transcribe|enhance-description)/?")
 PUBLIC_HEADERS = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
@@ -44,7 +49,8 @@ PUBLIC_ERRORS = {
 templates = Environment(
     loader=FileSystemLoader(Path(__file__).with_name("templates")), autoescape=select_autoescape(),
 )
-templates.filters["money"] = lambda price: f"{price:,}".replace(",", "\u00a0") + "\u00a0₽"
+templates.filters["work_price"] = work_price
+FONT_DIR = Path(__file__).with_name("fonts")
 
 
 class PublicRequestMiddleware:
@@ -53,6 +59,7 @@ class PublicRequestMiddleware:
         message = "Слишком много запросов. Попробуйте позже"
         self.read_limit = RateLimiter(240, 60, message)
         self.write_limit = RateLimiter(30, 60, message)
+        self.dictation_limit = RateLimiter(30, 60, message)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not scope["path"].startswith(("/share/", "/api/v1/public/")):
@@ -67,20 +74,14 @@ class PublicRequestMiddleware:
         request = Request(scope, receive)
         try:
             if request.method == "POST":
-                self.write_limit.check(client_ip(request))
-                check_public_write(request)
-                body = bytearray()
-                async for chunk in request.stream():
-                    if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
-                        raise ApiException(413, "VALIDATION_ERROR", "Ответ слишком большой")
-                    body.extend(chunk)
-
-                async def buffered_receive() -> Message:
-                    content = bytes(body)
-                    body.clear()
-                    return {"type": "http.request", "body": content, "more_body": False}
-
-                receive = buffered_receive
+                route = dictation_path.fullmatch(scope["path"])
+                (self.dictation_limit if route else self.write_limit).check(client_ip(request))
+                multipart = route is not None and route[1] == "transcribe"
+                check_public_write(request, multipart=multipart)
+                if not multipart:
+                    receive = await buffer_public_json(
+                        request, MAX_DICTATION_JSON_BYTES if route else MAX_RESPONSE_BYTES,
+                    )
             else:
                 self.read_limit.check(client_ip(request))
         except ApiException as error:
@@ -91,7 +92,31 @@ class PublicRequestMiddleware:
         await self.app(scope, receive, send_protected)
 
 
-def check_public_write(request: Request) -> None:
+async def buffer_public_json(request: Request, limit: int) -> Receive:
+    body = bytearray()
+    try:
+        with fail_after(30):
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > limit:
+                    raise ApiException(413, "VALIDATION_ERROR", "Запрос слишком большой")
+                body.extend(chunk)
+    except TimeoutError:
+        raise ApiException(400, "BAD_INPUT", "Отправка запроса заняла слишком много времени") from None
+    delivered = False
+
+    async def buffered_receive() -> Message:
+        nonlocal delivered
+        if delivered:
+            return await request.receive()
+        delivered = True
+        content = bytes(body)
+        body.clear()
+        return {"type": "http.request", "body": content, "more_body": False}
+
+    return buffered_receive
+
+
+def check_public_write(request: Request, *, multipart: bool = False) -> None:
     base = public_api_base_url()
     if base is None:
         raise link_not_found()
@@ -102,8 +127,9 @@ def check_public_write(request: Request) -> None:
     if request.headers.getlist("origin") != [f"{origin.scheme}://{authority}"]:
         raise ApiException(403, "FORBIDDEN", "Откройте предложение по исходной ссылке")
     types = request.headers.getlist("content-type")
-    if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
-        raise ApiException(415, "VALIDATION_ERROR", "Ожидается запрос в формате JSON")
+    expected = "multipart/form-data" if multipart else "application/json"
+    if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != expected:
+        raise ApiException(415, "VALIDATION_ERROR", f"Ожидается запрос в формате {expected}")
 
 
 class PublicItemInput(BaseModel):
@@ -206,14 +232,24 @@ def share_page(token: str, database: Database) -> HTMLResponse:
             raise
         document = None
     nonce = token_urlsafe(18)
+    subtotal, total = estimate_totals(item.price for item in document.items) if document else (None, None)
     return HTMLResponse(
-        templates.get_template("share.html").render(document=document, nonce=nonce),
+        templates.get_template("share.html").render(
+            document=document, nonce=nonce, estimate_title=ESTIMATE_TITLE, subtotal=subtotal, total=total,
+        ),
         status_code=200 if document else 404,
         headers={"Content-Security-Policy": (
             f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
-            "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         )},
     )
+
+
+@router.get("/assets/fonts/{font}", include_in_schema=False)
+def share_font(font: Literal["golos-text-400.ttf", "golos-text-700.ttf"]) -> FileResponse:
+    return FileResponse(FONT_DIR / font, media_type="font/ttf", headers={
+        "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.get("/api/v1/public/{token}", responses=PUBLIC_ERRORS)
@@ -257,7 +293,8 @@ def save_counter(connection: Connection, state: ProposalState, content: PublicCo
     415: {"model": ApiError, "description": "Требуется JSON"},
 })
 def respond(
-    token: str, payload: Annotated[PublicApproval | PublicCounter, Body(discriminator="action")], database: Database,
+    token: str, payload: Annotated[PublicApproval | PublicCounter, Body(discriminator="action")],
+    request: Request, database: Database,
 ) -> PublicProposal:
     with database.begin() as connection:
         state = lock_matching_proposal(connection, token_filter(token))
@@ -267,7 +304,13 @@ def respond(
             raise ApiException(409, "VERSION_CONFLICT", "Откройте актуальную версию предложения")
         if isinstance(payload, PublicApproval):
             version = apply_approval(connection, state).version
-            return public_document(state.order["title"], version, "approved")
-        require_order_revision(state, state.version.base_order_revision)
-        version = save_counter(connection, state, payload.content)
-        return public_document(state.order["title"], version, "countered")
+            status: Literal["approved", "countered"] = "approved"
+            event: EventType = "proposal.approved"
+        else:
+            require_order_revision(state, state.version.base_order_revision)
+            version = save_counter(connection, state, payload.content)
+            status = "countered"
+            event = "proposal.countered"
+        document = public_document(state.order["title"], version, status)
+    notify_after_commit(request, state.order["session_id"], event, state.order["id"], state.proposal.id, version.id)
+    return document

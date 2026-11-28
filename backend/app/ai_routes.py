@@ -1,12 +1,15 @@
+import asyncio
+from collections.abc import Coroutine
 from uuid import UUID
 
+from anyio import CancelScope
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from starlette.concurrency import run_in_threadpool
 
-from app import ai, orders, proposals, services
+from app import ai, audio, orders, proposals, services
 from app.ai_forms import FORM_ERRORS, multipart_body, read_ai_form
 from app.db import Database
 from app.errors import SERVICE_UNAVAILABLE, VALIDATION_ERROR, ApiError, ApiException
@@ -123,7 +126,29 @@ async def import_order(request: Request, database: Database, session_id: Current
 async def enhance_description(
     payload: ai.EnhanceDescriptionInput, request: Request, session_id: CurrentSession,
 ) -> ai.EnhancedDescription:
-    return await request.app.state.changes_analyzer.complete(
-        session_id, client_ip(request), payload.model_dump(by_alias=True), ai.ENHANCE_PROMPT,
-        ai.EnhancedDescription.model_validate_json,
+    return await request.app.state.changes_analyzer.enhance(session_id, client_ip(request), payload)
+
+
+@router.post("/ai/transcribe", responses=audio.TRANSCRIBE_ERRORS, openapi_extra=audio.multipart_body())
+async def transcribe(request: Request, session_id: CurrentSession) -> ai.EnhancedDescription:
+    payload, recording = await audio.read_form(request)
+    return await until_disconnect(
+        request,
+        request.app.state.changes_analyzer.transcribe(session_id, client_ip(request), payload, recording),
     )
+
+
+async def until_disconnect[T](request: Request, handle: Coroutine[None, None, T]) -> T:
+    operation = asyncio.create_task(handle)
+    # The body has been read. The next ASGI receive completes if the client disconnects.
+    disconnect = asyncio.create_task(request.receive())
+    try:
+        done, _ = await asyncio.wait((operation, disconnect), return_when=asyncio.FIRST_COMPLETED)
+        if operation in done:
+            return operation.result()
+        raise ApiException(400, "BAD_INPUT", "Соединение прервано")
+    finally:
+        operation.cancel()
+        disconnect.cancel()
+        with CancelScope(shield=True):
+            await asyncio.gather(operation, disconnect, return_exceptions=True)
