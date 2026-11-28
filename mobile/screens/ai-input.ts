@@ -1,5 +1,5 @@
 import type { ID, Service } from "../../shared/types";
-import { maxBinaryBytes, maxScreenshots, uploadBytes, validateScreenshots } from "../api/ai-input";
+import { maxBinaryBytes, maxScreenshots, uploadBytes, validateScreenshots, validateScreenshotResolution } from "../api/ai-input";
 import { api, errorMessage, isConflict, isOutcomeUnknown, type AiInput, type TranscriptionKind } from "../api/client";
 import { errorNotice, mutation } from "../ui/async";
 import { aiNote, cardStyle, hint, icon, page, pageBody, pageTitle, primaryButton, progressBar, secondaryButton } from "../ui/components";
@@ -7,7 +7,7 @@ import { dictationField } from "../ui/dictation-field";
 import { field, fieldLabel, textArea } from "../ui/fields";
 import { servicePicker } from "../ui/service-picker";
 import { screenshotOptimizer } from "../ui/screenshot-files";
-import { audioInput, maxRecordingSeconds, recordingDetails, recordingTime, type Recorder } from "../ui/speech";
+import { audioInput, lastVoiceRecording, maxRecordingSeconds, recordingDetails, recordingTime, type Recorder } from "../ui/speech";
 import { colors, radius, space, type } from "../ui/theme";
 
 export type AiMode = "voice" | "screenshots" | "text";
@@ -78,7 +78,11 @@ export function aiInputScreen<T>(options: AiScreenOptions<T>) {
     },
     async (transcript, recorded, isCurrent) => {
       const result = await options.submit({ text: [recorded.currentText.trim(), transcript].filter(Boolean).join("\n") }, voiceServiceId);
-      if (isCurrent()) options.onSaved(result);
+      if (isCurrent()) {
+        const clip = capture.clip.value;
+        if (clip && !api.demo) lastVoiceRecording.value = { file: clip.file, mimeType: clip.mimeType, duration: clip.duration };
+        options.onSaved(result);
+      }
     },
     { create: options.recorder, onError: requireReview },
   );
@@ -100,6 +104,7 @@ export function aiInputScreen<T>(options: AiScreenOptions<T>) {
       const count = optimized.filter((file, index) => file !== original[index]).length;
       if (count) screenshotInfo.value = `Оптимизировано без уменьшения разрешения: ${count}.`;
       validateScreenshots(optimized, screenshotFields());
+      await validateScreenshotResolution(optimized);
     } finally {
       optimizing.value = false;
     }
@@ -186,6 +191,14 @@ export function aiInputScreen<T>(options: AiScreenOptions<T>) {
       }).style({ display: () => capture.transcript.value ? "flex" : "none" }),
       secondaryButton("Удалить запись", "discard-audio", capture.discard),
     ).style({ gap: space.sm, display: () => capture.clip.value && !capture.busy() ? "flex" : "none" }),
+    UIColumn(
+      hint(() => lastVoiceRecording.value ? recordingDetails(lastVoiceRecording.value) : ""),
+      secondaryButton("Поделиться последней записью", "share-last-recording", () => {
+        const recording = lastVoiceRecording.value;
+        if (recording) share(recording.file, recordingDetails(recording));
+      }),
+      secondaryButton("Удалить последнюю запись", "discard-last-recording", () => { lastVoiceRecording.value = null; }),
+    ).style({ gap: space.sm, display: () => lastVoiceRecording.value && !capture.clip.value && !capture.busy() ? "flex" : "none" }),
     UIColumn(() => fullTranscript.value
       ? [field("Расшифровка", textArea("voice-transcript", "", fullTranscript.value, 250000, 72))]
       : []).style({ display: () => fullTranscript.value ? "flex" : "none" }),
@@ -235,7 +248,7 @@ export function aiInputScreen<T>(options: AiScreenOptions<T>) {
       $pressed: { backgroundColor: colors.ai },
     }).named("pick-screenshots").onClick(() => { void pickScreenshots(); }),
     hint(() => screenshotInfo.value).style({ display: () => screenshotInfo.value ? "flex" : "none" }),
-    hint("PNG, JPEG или WebP, до 5 МиБ на изображение."),
+    hint("PNG, JPEG или WebP, до 5 МиБ и 8192 пикселей по каждой стороне."),
   ).style({ gap: space.sm });
 
   async function submit() {

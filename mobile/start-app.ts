@@ -6,7 +6,7 @@ import { servicesScreen } from "./screens/services";
 
 export function startApp(client: ApiClient) {
   configureApi(client);
-  if (client.openProposalSocket) startProposalUpdates(client.openProposalSocket, openOrder);
+  if (client.openProposalSocket) startProposalUpdates(client.openProposalSocket, openOrder, client);
   const tabs = UITabs({
     orders: {
       label: "Заказы",

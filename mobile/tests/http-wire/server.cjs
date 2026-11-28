@@ -50,6 +50,16 @@ http.createServer(async (req, res) => {
     }
     if (req.headers.authorization !== `Bearer ${fixtureToken}`) throw new Error('Invalid authorization');
     switch (route) {
+      case 'POST /api/v1/ai/transcribe': {
+        const form = await readForm(req);
+        assert.deepEqual([...form.keys()], ['audio', 'kind', 'title', 'context', 'currentText']);
+        assert.equal(form.get('kind'), 'comment');
+        for (const field of ['title', 'context', 'currentText']) assert.equal(form.get(field), '');
+        const part = form.get('audio');
+        assert.equal(part.name, 'audio-transport-fixture.png');
+        assert.deepEqual([...new Uint8Array(await part.arrayBuffer()).slice(0, 4)], [137, 80, 78, 71]);
+        return send(res, 200, { text: 'Приняты все пять частей' });
+      }
       case 'GET /api/v1/orders': return send(res, 200, imports >= 3 ? [{ ...order, openProposalStatus: proposal?.status ?? null }] : []);
       case 'GET /api/v1/services':
         await new Promise((resolve) => setTimeout(resolve, 400));

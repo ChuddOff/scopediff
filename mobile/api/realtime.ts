@@ -1,13 +1,6 @@
-import type { ID, OrderDetail, OrderSummary, Proposal } from "../../shared/types";
-import type { ProposalSocket } from "./client";
+import type { ID, OrderDetail, OrderSummary, Proposal, ProposalEvent } from "../../shared/types";
+import type { ApiClient, ProposalSocket } from "./client";
 
-type ProposalEvent = {
-  type: "proposal.countered" | "proposal.approved";
-  eventId: ID;
-  orderId: ID;
-  proposalId: ID;
-  versionId: ID;
-};
 type Update = { orderId?: ID; proposalId?: ID; versionId?: ID };
 type Listener = (update: Update) => void;
 type Notice = { orderId: ID; title: string; detail: string };
@@ -31,12 +24,13 @@ function decode(value: unknown): ProposalEvent | null {
   let data: Partial<ProposalEvent>;
   try { data = typeof value === "string" ? JSON.parse(value) : value; } catch { return null; }
   return data && (data.type === "proposal.countered" || data.type === "proposal.approved") &&
+    typeof data.occurredAt === "string" && Number.isFinite(Date.parse(data.occurredAt)) &&
     [data.eventId, data.orderId, data.proposalId, data.versionId].every((id) => typeof id === "string" && id.length > 0 && id.length < 128)
     ? data as ProposalEvent : null;
 }
 
 export function createProposalUpdates(open: () => Promise<ProposalSocket>, callbacks: {
-  refresh: Listener; event: (event: ProposalEvent) => void; state?: (connected: boolean) => void;
+  refresh: Listener; event: (event: ProposalEvent) => void; state?: (connected: boolean) => void; polling?: () => void;
 }) {
   const seen = new Set<string>();
   let active = false;
@@ -74,11 +68,11 @@ export function createProposalUpdates(open: () => Promise<ProposalSocket>, callb
   async function connect() {
     if (!active || socket || connecting) return;
     const attempt = ++generation;
-    const fail = () => {
+    const fail = (code?: number) => {
       if (generation !== attempt) return;
       if (connected && Date.now() - connectedAt >= 10_000) retryDelay = 1000;
       disconnect();
-      reconnect();
+      if (code !== 1008 && code !== 1009) reconnect();
     };
     connecting = true;
     deadline = setTimeout(fail, 10_000);
@@ -116,7 +110,12 @@ export function createProposalUpdates(open: () => Promise<ProposalSocket>, callb
       active = true;
       retryDelay = 1000;
       callbacks.refresh({});
-      poll = setInterval(() => { if (active && !connected) callbacks.refresh({}); }, 5000);
+      poll = setInterval(() => {
+        if (active && !connected) {
+          callbacks.polling?.();
+          callbacks.refresh({});
+        }
+      }, 5000);
       void connect();
     },
     pause() {
@@ -193,16 +192,30 @@ export function openLiveNotice() {
   openOrder?.(notice.orderId);
 }
 
-export function startProposalUpdates(open: () => Promise<ProposalSocket>, navigate: (id: ID) => void) {
+export function startProposalUpdates(open: () => Promise<ProposalSocket>, navigate: (id: ID) => void,
+  api: Pick<ApiClient, "listOrders" | "getOrder">) {
   enabled = true;
   openOrder = navigate;
   const updates = createProposalUpdates(open, {
     refresh(update) {
+      const activeOrders = new Set<ID>();
+      let listVisible = false;
       for (const watch of listeners) {
+        if (watch.orderId) activeOrders.add(watch.orderId);
+        else listVisible = true;
         if (!watch.orderId || !update.orderId || watch.orderId === update.orderId) watch.refresh(update);
       }
+      const readOrder = (id: ID) => api.getOrder(id).then((detail) => observeOrder(detail, true)).catch(() => {});
+      if (update.orderId && !activeOrders.has(update.orderId)) void readOrder(update.orderId);
+      if (!listVisible) void api.listOrders().then((orders) => {
+        for (const id of observeOrderList(orders)) if (!activeOrders.has(id) && id !== update.orderId) void readOrder(id);
+      }).catch(() => {});
     },
-    event: (event) => announce(event, true),
+    event: (event) => {
+      console.info(`[ScopeDiff Sync] WSS received ${event.type}`);
+      announce(event, true);
+    },
+    polling: () => console.info("[ScopeDiff Sync] REST fallback poll"),
   });
   const resume = () => { if (device.online && app.state === "active") updates.resume(); };
   app.addEventListener("resume", resume);

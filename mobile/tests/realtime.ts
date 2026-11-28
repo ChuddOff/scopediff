@@ -12,6 +12,7 @@ const notices = signal(0);
 const state = signal(false);
 const update = {
   type: "proposal.countered", eventId: "event-a", orderId: "order-a", proposalId: "proposal-a", versionId: "version-b",
+  occurredAt: "2026-11-28T12:00:00Z",
 };
 const realtime = createProposalUpdates(async () => {
   connects.value++;

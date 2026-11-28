@@ -74,7 +74,8 @@ async function requestRoutes() {
         (options.method === "GET" || path === "/services/import")) return response(status, []);
     return response(status, { status: "ok", proposal: { shareUrl: "https://scope-diff.invalid/share/share-fixture" } });
   };
-  const api = createHttpApi(base, { request, storage, online: () => true });
+  const api = createHttpApi(base, { request, storage, online: () => true,
+    imageDimensions: async () => ({ width: 8192, height: 8192 }) });
   await api.health();
   const lists = await Promise.all([api.listOrders(), api.listServices()]);
   check(lists.every(Array.isArray), "List payloads must remain arrays");
@@ -107,6 +108,7 @@ async function requestRoutes() {
   const audio = new File(0, "voice.webm", 1024);
   check((await api.transcribe({ kind: "order_import", audio, title: "", context: "Видеомонтаж", currentText: "" })).text.includes("DaVinci Resolve"),
     "Transcription text was lost");
+  await api.transcribe({ kind: "comment", audio, title: "🎞".repeat(160), context: "к".repeat(48_000), currentText: "д".repeat(12_000) });
   const boundaryFiles = [new File(0, "one.png", 5_000_000), new File(0, "two.webp", 4_500_000)];
   await api.importServices({ text: "Одна услуга", files: boundaryFiles });
   await api.importOrder({ text: "Переписка", files: [png], serviceId: "s" });
@@ -169,6 +171,14 @@ async function failedRequests() {
   const beforeTimeout = outbound;
   check(isOutcomeUnknown(await rejects(() => api.deleteOrder("o"), "NETWORK_ERROR", 0)), "Transport failure must flag uncertain write");
   check(outbound === beforeTimeout + 1, "Write was retried automatically");
+  const oversized = createHttpApi(base, { request, storage: store(fixtureToken), online: () => true,
+    imageDimensions: async () => ({ width: 800, height: 8193 }) });
+  await rejects(() => oversized.importOrder({ files: [new File(0, "tall.png", 1024)] }), "FILE_TOO_LARGE", 413);
+  await rejects(() => api.importServices({ text: "д".repeat(12_001) }), "VALIDATION_ERROR", 422);
+  const speech = { kind: "comment" as const, audio: new File(0, "voice.m4a", 1024), title: "", context: "", currentText: "" };
+  await rejects(() => api.transcribe({ ...speech, title: "🎞".repeat(161) }), "VALIDATION_ERROR", 422);
+  await rejects(() => api.transcribe({ ...speech, context: "к".repeat(48_001) }), "VALIDATION_ERROR", 422);
+  await rejects(() => api.transcribe({ ...speech, currentText: "д".repeat(12_001) }), "VALIDATION_ERROR", 422);
   await rejects(() => api.importServices({ files: [new File(0, "large.png", 5 * 1024 * 1024 + 1)] }), "FILE_TOO_LARGE", 413);
   await rejects(() => api.importServices({ files: Array.from({ length: 11 }, () => new File(0, "photo.png", 100)) }), "FILE_TOO_LARGE", 413);
   await rejects(() => api.importOrder({ files: [new File(0, "one.png", 5_000_000), new File(0, "two.png", 4_500_001)] }), "FILE_TOO_LARGE", 413);

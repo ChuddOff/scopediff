@@ -1,16 +1,15 @@
 import type {
   ApiError, EnhanceDescriptionInput, EnhanceDescriptionResult, ID, Order, OrderDetail, OrderImportResult, OrderInput, OrderSummary,
-  ProposalDetail, ProposalResult, PublishProposal, Service, ServiceInput, UpdateProposal, VersionAction,
+  ProposalDetail, ProposalResult, PublishProposal, Service, ServiceInput, TranscribeInput, TranscribeKind, TranscribeResult, UpdateProposal, VersionAction,
 } from "../../shared/types";
 
 export type OrderPatch = Partial<Pick<Order, "title" | "serviceId" | "agreements" | "completedWork" | "deadline" | "status">>;
 export type AiInput = { text?: string; files?: readonly File[] };
 export type OrderImportInput = AiInput & { serviceId?: ID };
 export type ReviseInput = AiInput & { expectedVersionId: ID };
-export type TranscriptionKind = "service_import" | "order_import" | "proposal_create" | "proposal_revise" |
-  "service" | "order" | "change_item" | "conditions" | "comment";
-export type TranscriptionContext = { kind: TranscriptionKind; title: string; context: string; currentText: string };
-export type TranscriptionInput = TranscriptionContext & { audio: File };
+export type TranscriptionKind = TranscribeKind;
+export type TranscriptionContext = Omit<TranscribeInput<File>, "audio">;
+export type TranscriptionInput = TranscribeInput<File>;
 export type ProposalSocket = { socket: Pick<WebSocket, "addEventListener" | "close">; authenticate: () => void };
 
 export interface ApiClient {
@@ -24,7 +23,7 @@ export interface ApiClient {
   deleteService(id: ID): Promise<void>;
   importServices(input: AiInput): Promise<Service[]>;
   enhanceDescription(input: EnhanceDescriptionInput): Promise<EnhanceDescriptionResult>;
-  transcribe(input: TranscriptionInput): Promise<{ text: string }>;
+  transcribe(input: TranscriptionInput): Promise<TranscribeResult>;
   openProposalSocket?(): Promise<ProposalSocket>;
   listOrders(): Promise<OrderSummary[]>;
   getOrder(id: ID): Promise<OrderDetail>;

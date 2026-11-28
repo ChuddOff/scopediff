@@ -1,0 +1,7 @@
+{
+  "name": "Транскрипция передаёт нативный бинарный File и четыре обязательных текстовых части",
+  "steps": [
+    { "tap": "audio-wire-send", "pick": { "name": "audio-transport-fixture.png", "width": 10, "height": 10 } },
+    { "expect": { "text": "Приняты все пять частей" } }
+  ]
+}

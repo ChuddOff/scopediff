@@ -19,8 +19,8 @@ credentials/
 # Render / preview outputs and test failure frames
 screenshot.png
 shots/
-tests/.artifacts/
-tests/.shots/
+tests/**/.artifacts/
+tests/**/.shots/
 
 node_modules/
 

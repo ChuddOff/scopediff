@@ -1,8 +1,9 @@
 import type {
   ApiError, EnhanceDescriptionResult, ID, Order, OrderDetail, OrderImportResult, OrderSummary, PdfLink, Proposal,
-  ProposalDetail, ProposalResult, PublicProposal, PublicResponse, Service, SessionResponse, VersionAction,
+  ProposalDetail, ProposalResult, PublicProposal, PublicResponse, Service, SessionResponse, TranscribeResult, VersionAction, WsAuth,
 } from "../../shared/types";
-import { maxRequestBytes, requestHeaderReserve, uploadLimit, utf8Bytes, validateAiInput, validateAudio } from "./ai-input";
+import { exceedsCharacters, maxAiDescription, maxRequestBytes, requestHeaderReserve, uploadLimit, utf8Bytes,
+  validateAiContext, validateAiInput, validateAudio, validateScreenshotResolution } from "./ai-input";
 import type { AiInput, ApiClient } from "./client";
 
 export interface HttpApi extends ApiClient {
@@ -21,6 +22,7 @@ type Dependencies = {
   request?: typeof fetch;
   storage?: Pick<typeof secureStorage, "get" | "set">;
   online?: () => boolean;
+  imageDimensions?: Parameters<typeof validateScreenshotResolution>[1];
 };
 
 type Request = {
@@ -71,7 +73,7 @@ function requireToken(value: unknown) {
 function reportFailure(response: FetchResponse, mayHaveWritten: boolean, secrets: readonly string[]) {
   const status = response.status;
   const [defaultCode, defaultMessage] = statusErrors[status] ?? ["REQUEST_FAILED", "Сервер не смог обработать запрос."];
-  if (status === 401) return new HttpError(status, defaultCode, defaultMessage);
+  if (status === 401 || status === 413) return new HttpError(status, defaultCode, defaultMessage);
 
   let body: Partial<ApiError>["error"];
   try { body = response.json<Partial<ApiError>>()?.error; } catch { /* A proxy may send HTML. */ }
@@ -84,8 +86,9 @@ function reportFailure(response: FetchResponse, mayHaveWritten: boolean, secrets
 
 const uncertainMessage = "Сервер не подтвердил результат. Проверьте данные перед повторной отправкой.";
 
-function toForm(input: AiInput, extra: Record<string, string> = {}) {
+async function toForm(input: AiInput, extra: Record<string, string> = {}, inspect?: Dependencies["imageDimensions"]) {
   const { text, files } = validateAiInput(input, extra);
+  await validateScreenshotResolution(files, inspect);
   const form = new FormData();
   if (text) form.append("text", text);
   for (const file of files) form.append("files", file);
@@ -211,7 +214,7 @@ export function createHttpApi(configuredBaseUrl: string, dependencies: Dependenc
       if (!online()) throw new HttpError(0, "OFFLINE", "Нет подключения к интернету.");
       const token = await sessionToken();
       const socket = new WebSocket(baseUrl.replace(/^https:/i, "wss:") + "/ws");
-      return { socket, authenticate: () => socket.send(JSON.stringify({ type: "auth", token })) };
+      return { socket, authenticate: () => socket.send(JSON.stringify({ type: "auth", token } satisfies WsAuth)) };
     },
     health: () => sendJson("/health", { method: "GET", status: 200, access: "public" }),
     listServices: () => get<Service[]>("/services", true),
@@ -220,7 +223,8 @@ export function createHttpApi(configuredBaseUrl: string, dependencies: Dependenc
     updateService: (id, input) => update<Service>(service(id), input),
     deleteService: (id) => remove(service(id)),
     async importServices(input) {
-      return sendJson<Service[]>("/services/import", { method: "POST", status: 201, form: toForm(input), list: true });
+      return sendJson<Service[]>("/services/import", { method: "POST", status: 201,
+        form: await toForm(input, {}, dependencies.imageDimensions), list: true });
     },
     async transcribe({ audio, kind, title, context, currentText }) {
       const fields = { kind, title, context, currentText };
@@ -230,10 +234,12 @@ export function createHttpApi(configuredBaseUrl: string, dependencies: Dependenc
       form.append("audio", audio, audio.name);
       for (const [key, value] of Object.entries(fields)) form.append(key, value);
       try {
-        const result = await sendJson<{ text: unknown }>("/ai/transcribe", {
+        const result = await sendJson<TranscribeResult>("/ai/transcribe", {
           method: "POST", status: 200, form, analysis: true, timeout: 240_000,
         });
-        if (typeof result.text !== "string" || !result.text.trim()) throw unexpectedResponse(200, false);
+        if (typeof result.text !== "string" || !result.text.trim() || exceedsCharacters(result.text, maxAiDescription)) {
+          throw unexpectedResponse(200, false);
+        }
         return { text: result.text.trim() };
       } catch (error) {
         if (error instanceof HttpError && [404, 405, 501].includes(error.status)) {
@@ -247,9 +253,13 @@ export function createHttpApi(configuredBaseUrl: string, dependencies: Dependenc
     },
     async enhanceDescription(input) {
       const path = "/ai/enhance-description";
+      validateAiContext(input);
+      if (!input.dictation.trim() || input.dictation.includes("\0") || exceedsCharacters(input.dictation.trim(), maxAiDescription)) {
+        throw new HttpError(422, "VALIDATION_ERROR", "Введите или запишите текст длиной до 12 000 символов.");
+      }
       try {
         const response = await sendJson<EnhanceDescriptionResult>(path, { method: "POST", status: 200, json: input, analysis: true });
-        if (typeof response.text !== "string" || !response.text.trim() || response.text.length > 12000) {
+        if (typeof response.text !== "string" || !response.text.trim() || exceedsCharacters(response.text, maxAiDescription)) {
           throw unexpectedResponse(200, false);
         }
         return { text: response.text };
@@ -267,16 +277,19 @@ export function createHttpApi(configuredBaseUrl: string, dependencies: Dependenc
     deleteOrder: (id) => remove(order(id)),
     async importOrder(input) {
       const extra = input.serviceId === undefined ? undefined : { serviceId: input.serviceId };
-      return sendJson<OrderImportResult>("/orders/import", { method: "POST", status: 201, form: toForm(input, extra) });
+      return sendJson<OrderImportResult>("/orders/import", { method: "POST", status: 201,
+        form: await toForm(input, extra, dependencies.imageDimensions) });
     },
     listProposals: (orderId) => get<Proposal[]>(`${order(orderId)}/proposals`, true),
     getProposal: (id) => get<ProposalDetail>(proposal(id)),
     async createProposal(orderId, input) {
-      return sendJson<ProposalResult>(`${order(orderId)}/proposals`, { method: "POST", status: 201, form: toForm(input) });
+      return sendJson<ProposalResult>(`${order(orderId)}/proposals`, { method: "POST", status: 201,
+        form: await toForm(input, {}, dependencies.imageDimensions) });
     },
     async reviseProposal(id, input) {
       return sendJson<ProposalResult>(`${proposal(id)}/revise`, {
-        method: "POST", status: 200, form: toForm(input, { expectedVersionId: input.expectedVersionId }),
+        method: "POST", status: 200,
+        form: await toForm(input, { expectedVersionId: input.expectedVersionId }, dependencies.imageDimensions),
       });
     },
     updateProposal: (id, input) => update<ProposalResult>(proposal(id), input),

@@ -5,6 +5,8 @@ export type Recorder = Pick<AudioRecorder, "addEventListener" | "start" | "stop"
 export const maxRecordingSeconds = 120;
 type Phase = "idle" | "starting" | "recording" | "finishing" | "transcribing" | "processing";
 type Clip = Omit<Recording, "file"> & { file: File; context: TranscriptionContext };
+// Keep one native buffer in memory so it can be shared even after automatic navigation.
+export const lastVoiceRecording = signal<Pick<Clip, "file" | "mimeType" | "duration"> | null>(null);
 let microphone: Recorder | null = null;
 
 export function audioInput(

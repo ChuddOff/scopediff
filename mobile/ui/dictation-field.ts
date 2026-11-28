@@ -33,9 +33,9 @@ export function dictationField(name: string, label: string, placeholder: string,
         }
       };
       checkRevision();
-      const { text } = await api.enhanceDescription({
+      const text = options.audioKind === "comment" ? dictation : (await api.enhanceDescription({
         kind: options.kind, title: options.title(), currentText, dictation, context: options.context(),
-      });
+      })).text;
       if (!isCurrent()) return;
       checkRevision();
       if (text.trim() === currentText.trim()) {
