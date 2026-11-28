@@ -59,12 +59,16 @@ def test_import_orders_services_and_session_isolation(migrated_database, provide
         plain = response.json()
         assert plain["proposal"] is None and plain["version"] is None
         assert plain["order"]["serviceSnapshot"] == catalog[0]
+        assert plain["order"]["externalUrl"] is None
+        saved = client.get(f"{ORDERS}/{plain['order']['id']}", headers=headers)
+        assert saved.status_code == 200 and saved.json()["order"]["externalUrl"] is None
         response = client.post(
             url, headers=headers, files={"text": (None, "Заказ и правки"), "serviceId": (None, catalog[1]["id"])},
         )
         assert response.status_code == 201
         result = response.json()
         order, proposal, version = result["order"], result["proposal"], result["version"]
+        assert order["externalUrl"] is None
         assert order["serviceSnapshot"] == catalog[1]
         assert order["agreements"] == ORDER_AI["agreements"] and order["completedWork"] == ORDER_AI["completedWork"]
         assert proposal["status"] == "draft" and version["version"] == 1 and version["items"][0]["price"] is None
