@@ -2,8 +2,9 @@ import type { ID, Service } from "../../shared/types";
 import { api } from "../api/client";
 import { isTourStep, onboardingRootOpened, recheckWelcome } from "../onboarding";
 import { resource } from "../ui/async";
-import { cardStyle, emptyState, hint, icon, iconTile, page, pageBody, pageTitle, primaryButton } from "../ui/components";
+import { cardStyle, emptyState, hint, icon, iconTile, page, pageTitle, primaryButton, workspaceBody, workspaceHeading } from "../ui/components";
 import { tourTip } from "../ui/onboarding";
+import { wideWorkspace } from "../ui/workspace-layout";
 import { colors, space, type } from "../ui/theme";
 
 function serviceCard(service: Service, onOpen: () => void) {
@@ -44,17 +45,19 @@ export function servicesScreen(onCreate: () => void, onOpen: (id: ID) => void, o
     return list;
   });
   const ready = () => services.state.value.status === "ready";
-  return services.bind(page("services", pageBody(
-    UIColumn(
+  const create = (name: string) => primaryButton("Создать услугу", name, onCreate, assetIcon("lucide:plus"));
+  return services.bind(page("services", workspaceBody(
+    workspaceHeading(UIColumn(
       pageTitle("Мои услуги"),
       hint("Добавьте услуги, которые вы предоставляете, чтобы AI учитывал их условия при анализе правок"),
-    ).style({ gap: space.xs }),
+    ).style({ gap: space.xs }), create("new-service-top")),
     !onBack ? tourTip("service_add", ready) : null,
     importCard(onCreate, () => !onBack && ready() && isTourStep("service_add")),
     services.view((items) => items.length
       ? items.map((service) => serviceCard(service, () => onOpen(service.id)))
       : [emptyState("Услуг пока нет", "Создайте услугу вручную или импортируйте её описание.")], space.md),
-  ), { action: primaryButton("Создать услугу", "new-service", onCreate, assetIcon("lucide:plus")),
+  ), { action: create("new-service"), actionVisible: () => !wideWorkspace.value,
     tabHint: !onBack ? tourTip("orders_tab", ready, "left") : null,
+    sidebarTip: !onBack ? { tab: "orders", node: tourTip("orders_tab", () => wideWorkspace.value && ready(), "up") } : undefined,
     onBack }).onOpen(() => { if (!onBack) onboardingRootOpened("services"); }));
 }

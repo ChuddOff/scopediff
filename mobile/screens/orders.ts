@@ -3,9 +3,10 @@ import { api, type LinkedOrderSummary } from "../api/client";
 import { observeOrderList, observeOrder } from "../api/realtime";
 import { isTourStep, onboardingRootOpened, recheckWelcome } from "../onboarding";
 import { resource } from "../ui/async";
-import { cardStyle, emptyState, icon, page, pageBody, pageTitle, primaryButton } from "../ui/components";
+import { cardStyle, emptyState, icon, page, pageTitle, primaryButton, workspaceBody, workspaceHeading } from "../ui/components";
 import { orderLinkButton } from "../ui/order-link";
 import { tourTip } from "../ui/onboarding";
+import { wideWorkspace } from "../ui/workspace-layout";
 import { colors, radius, space, type } from "../ui/theme";
 
 const statusLabels = { active: "В работе", completed: "Завершён" };
@@ -93,12 +94,13 @@ export function ordersScreen(onCreate: () => void, onOpen: (id: string) => void,
   const filters = UIRow(
     filterButton("active", "Активные"),
     filterButton("completed", "Завершённые"),
-  ).style({ padding: space.xs, gap: space.xs, borderRadius: radius.card, backgroundColor: colors.control });
+  ).style({ padding: space.xs, gap: space.xs, borderRadius: radius.card, backgroundColor: colors.control,
+    width: "100%", maxWidth: () => wideWorkspace.value ? 420 : "100%" });
 
   const heading = UIRow(pageTitle("Заказы"), activeCount(() => {
     const state = orders.state.value;
     return state.status === "ready" ? state.data.filter((order) => order.status === "active").length : null;
-  })).style({ alignItems: "center", justifyContent: "space-between", gap: space.md });
+  })).style({ alignItems: "center", justifyContent: () => wideWorkspace.value ? "flex-start" : "space-between", gap: space.md });
 
   const list = orders.view((items) => {
     const visible = items.filter((order) => order.status === filter.value);
@@ -109,12 +111,16 @@ export function ordersScreen(onCreate: () => void, onOpen: (id: string) => void,
   }, space.md);
 
   const ready = () => orders.state.value.status === "ready";
-  return orders.bind(page("orders", pageBody(heading, filters, list), {
+  const create = (name: string) => primaryButton("Новый заказ", name, onCreate, assetIcon("lucide:plus")).style({
+    boxShadow: () => !onBack && isTourStep("order_add") ? "0 0 0 3px rgba(99,91,255,.25)" : "none",
+  });
+  return orders.bind(page("orders", workspaceBody(workspaceHeading(heading, create("new-order-top"),
+    !onBack ? tourTip("order_add", () => wideWorkspace.value && ready(), "up") : null), filters, list), {
+    actionVisible: () => !wideWorkspace.value,
     actionHint: !onBack ? tourTip("order_add", ready) : null,
     tabHint: !onBack ? tourTip("services_tab", ready, "right") : null,
-    action: primaryButton("Новый заказ", "new-order", onCreate, assetIcon("lucide:plus")).style({
-      boxShadow: () => !onBack && isTourStep("order_add") ? "0 0 0 3px rgba(99,91,255,.25)" : "none",
-    }),
+    sidebarTip: !onBack ? { tab: "services", node: tourTip("services_tab", () => wideWorkspace.value && ready(), "up") } : undefined,
+    action: create("new-order"),
     onBack,
   }).onOpen(() => { if (!onBack) onboardingRootOpened("orders"); }), true, {});
 }

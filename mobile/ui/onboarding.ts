@@ -32,20 +32,23 @@ export function welcomeDialog(begin: () => void) {
   ).style({ gap: space.md }).bindShow(welcome).onDismiss(skipTour);
 }
 
-export function tourTip(step: keyof typeof copy, visible = () => true, side: "left" | "right" | "center" = "center") {
+export function tourTip(step: keyof typeof copy, visible = () => true, side: "left" | "right" | "center" | "up" = "center") {
   const [heading, description] = copy[step];
-  const arrow = UIColumn(icon(assetIcon("lucide:arrow-down"), colors.accent, 19)).style({
-    width: side === "center" ? "100%" : "50%", alignItems: "center", alignSelf: side === "right" ? "flex-end" : "flex-start",
+  const tab = side === "left" || side === "right";
+  const arrow = UIColumn(icon(side === "up" ? assetIcon("lucide:arrow-up") : assetIcon("lucide:arrow-down"), colors.accent, 19)).style({
+    width: tab ? "50%" : "100%", alignItems: "center", alignSelf: side === "right" ? "flex-end" : "flex-start",
   });
   return UIColumn(
+    side === "up" ? arrow : null,
     card(
       UIText(heading).style({ ...type.card, color: colors.accentInk }),
       UIText(`${description}.`).style(type.small),
       step === "changes" ? textButton("Понятно", "tour-complete", completeTour) : null,
     ).style({ backgroundColor: colors.ai, borderColor: colors.aiStrong, paddingHorizontal: space.md,
+      width: tab ? "calc(100% - 40px)" : "100%", maxWidth: 520, alignSelf: "center",
       paddingTop: space.md, paddingBottom: space.xs, gap: space.xs }),
-    arrow,
-  ).style({ display: () => isTourStep(step) && visible() ? "flex" : "none" }).named(`tour-${step}`);
+    side !== "up" ? arrow : null,
+  ).style({ width: "100%", display: () => isTourStep(step) && visible() ? "flex" : "none" }).named(`tour-${step}`);
 }
 
 export const isTourOrder = (id: string) => isTourStep("changes") && tour.value?.orderId === id;

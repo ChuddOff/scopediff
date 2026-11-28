@@ -1,0 +1,21 @@
+{
+  "name": "Широкая навигация, создание сверху и подсказки у настоящих кнопок",
+  "steps": [
+    { "tap": "fixture-new", "expect": { "node": "welcome-start" } },
+    { "tap": "welcome-start", "expect": { "node": "tour-services_tab", "notNode": "tabbar" } },
+    { "expect": { "node": "new-order-top", "notNode": "new-order" } },
+    { "tap": "sidebar-services", "expect": { "node": "tour-service_add", "notNode": "new-service" } },
+    { "tap": "new-service-top", "expect": { "screen": "create-service", "node": "tour-service_method" } },
+    { "tap": "method-manual" },
+    { "type": "service-name", "text": "Услуга на широком экране" },
+    { "tap": "save-service", "expect": { "node": "tour-orders_tab" } },
+    { "tap": "sidebar-orders", "expect": { "node": "tour-order_add" } },
+    { "tap": "new-order-top" },
+    { "tap": "method-manual" },
+    { "type": "order-title", "text": "Заказ на широком экране" },
+    { "tap": "save-order", "expect": { "screen": "order-detail", "node": "tour-changes" } },
+    { "tap": "tour-complete", "expect": { "node": "sidebar-services" } },
+    { "tap": "sidebar-services", "expect": { "node": "new-service-top", "notNode": "edit-order" } },
+    { "tap": "sidebar-orders", "expect": { "text": "Заказ на широком экране", "notNode": "tour-order_add" } }
+  ]
+}

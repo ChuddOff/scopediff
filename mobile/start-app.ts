@@ -5,6 +5,7 @@ import { ordersScreen } from "./screens/orders";
 import { servicesScreen } from "./screens/services";
 import { startOnboarding } from "./onboarding";
 import { welcomeDialog } from "./ui/onboarding";
+import { attachWorkspace } from "./ui/workspace-layout";
 
 export function startApp(client: ApiClient, onboarding = false) {
   configureApi(client);
@@ -22,6 +23,7 @@ export function startApp(client: ApiClient, onboarding = false) {
     },
   }).named("scope-diff");
 
+  attachWorkspace(tabs);
   Router.init(tabs, { showDefaultBackButton: false });
   if (onboarding) tabs.widgets(welcomeDialog(startOnboarding(client, tabs, openOrder)));
 }

@@ -2,6 +2,7 @@ import { colors, radius, space, type } from "./theme";
 import { liveNotice, openLiveNotice } from "../api/realtime";
 import { skipTour, tour } from "../onboarding";
 import { bindKeyboardScroll } from "./form-focus";
+import { goToWorkspace, wideWorkspace, workspaceTab, type WorkspaceTab } from "./workspace-layout";
 
 const contentWidth = 520;
 
@@ -191,28 +192,29 @@ function header(onBack?: () => void) {
 
   return UIColumn(
     UIBox(
-      wordmark().named("wordmark"),
+      wordmark().style({ display: () => wideWorkspace.value ? "none" : "flex" }).named("wordmark"),
       back,
       UIButton(UIText("Пропустить").style({ ...type.small, color: colors.accentInk })).style({
         position: "absolute", right: "max(safe-right, 12px)", top: 6, height: 44, paddingHorizontal: space.xs,
         borderRadius: radius.control, $pressed: { backgroundColor: colors.ai },
         display: () => tour.value ? "flex" : "none",
       }).named("tour-skip").onClick(skipTour),
-    ).style({ width: "100%", maxWidth: contentWidth, height: 56, alignSelf: "center" }),
+    ).style({ width: "100%", maxWidth: () => wideWorkspace.value ? 1120 : contentWidth, height: 56, alignSelf: "center" }),
   ).style({
     paddingTop: "safe-top",
     flexShrink: 0,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
+    display: () => wideWorkspace.value && !onBack && !tour.value ? "none" : "flex",
   });
 }
 
-export function pageBody(...children: UINodeChild[]) {
+function scrollBody(desktopWidth: number, children: UINodeChild[]) {
   return UIScrollable(
     UIColumn(children).style({
       width: "100%",
-      maxWidth: contentWidth,
+      maxWidth: () => wideWorkspace.value ? desktopWidth : contentWidth,
       alignSelf: "center",
       gap: space.lg,
       paddingTop: space.xxl,
@@ -221,24 +223,59 @@ export function pageBody(...children: UINodeChild[]) {
   ).style({ flex: 1, minHeight: 0, paddingHorizontal: "comfort-x" }).named("page-scroll");
 }
 
+export function pageBody(...children: UINodeChild[]) { return scrollBody(760, children); }
+export function workspaceBody(...children: UINodeChild[]) { return scrollBody(1120, children); }
+
+export function workspaceHeading(heading: UINodeChild, action: UIButton, tip: UINodeChild = null) {
+  return UIRow(
+    UIColumn(heading).style({ flex: 1, minWidth: 0 }),
+    UIColumn(action, tip).style({ maxWidth: 320, alignItems: "flex-end", gap: space.xs,
+      display: () => wideWorkspace.value ? "flex" : "none" }),
+  ).style({ alignItems: "flex-start", gap: () => wideWorkspace.value ? space.lg : 0 });
+}
+
+function workspaceSidebar(onBack?: () => void, tip?: { tab: WorkspaceTab; node: UINodeChild }) {
+  const item = (tab: WorkspaceTab, label: string, image: SvgSource) => UIButton(
+    icon(image, colors.accentInk, 19),
+    UIText(label).style(type.button),
+  ).style({
+    minHeight: 48, paddingHorizontal: space.md, justifyContent: "flex-start", gap: space.md, borderRadius: radius.control,
+    $selected: { backgroundColor: colors.ai }, $pressed: { backgroundColor: colors.aiStrong },
+  }).class({ selected: () => workspaceTab.value === tab }).named(`sidebar-${tab}`).onClick(() => goToWorkspace(tab, onBack));
+
+  return UIColumn(
+    wordmark().style({ alignSelf: "flex-start", marginBottom: space.lg }),
+    item("orders", "Заказы", assetIcon("lucide:briefcase-business")),
+    tip?.tab === "orders" ? tip.node : null,
+    item("services", "Услуги", assetIcon("lucide:layers")),
+    tip?.tab === "services" ? tip.node : null,
+  ).style({
+    width: 232, flexShrink: 0, gap: space.sm, padding: space.lg, paddingTop: space.xxl,
+    backgroundColor: colors.surface, borderRightWidth: 1, borderRightColor: colors.border,
+    display: () => wideWorkspace.value ? "flex" : "none",
+  }).named("workspace-sidebar");
+}
+
 export function page(name: string, body: UIScrollable, options: {
   action?: UIButton | UIColumn;
   actionVisible?: () => boolean;
   actionHint?: UINodeChild;
   tabHint?: UINodeChild;
+  sidebarTip?: { tab: WorkspaceTab; node: UINodeChild };
   noticeVisible?: () => boolean;
   feedback?: UIText;
   onBack?: () => void;
 } = {}) {
   const footer = options.action && UIColumn(
-    UIColumn(options.feedback, options.actionHint, options.action, options.tabHint).style({
-      width: "100%", maxWidth: contentWidth, alignSelf: "center", gap: space.sm,
-    }),
+    UIColumn(UIColumn(options.feedback, options.actionHint, options.action).style({
+      width: "100%", maxWidth: () => wideWorkspace.value ? 760 : contentWidth, alignSelf: "center", gap: space.sm,
+    })).style({ paddingHorizontal: "comfort-x" }),
+    options.tabHint,
   ).style({
     flexShrink: 0,
     paddingTop: space.sm,
     paddingBottom: "max(safe-bottom, 12px)",
-    paddingHorizontal: "comfort-x",
+    gap: space.sm,
     backgroundColor: colors.bg,
     borderTopWidth: 1,
     borderTopColor: colors.border,
@@ -260,7 +297,10 @@ export function page(name: string, body: UIScrollable, options: {
     ).style({ ...cardStyle, alignItems: "center", backgroundColor: colors.ai, borderColor: colors.aiStrong }),
   ).style({ paddingHorizontal: "comfort-x", paddingTop: space.sm, flexShrink: 0,
     display: () => liveNotice.value && options.noticeVisible?.() !== false ? "flex" : "none" });
-  const screen = UIScreen(header(options.onBack), notification, body, footer)
+  const screen = UIScreen(UIRow(
+    workspaceSidebar(options.onBack, options.sidebarTip),
+    UIColumn(header(options.onBack), notification, body, footer).style({ flex: 1, minWidth: 0, minHeight: 0 }),
+  ).style({ flex: 1, minHeight: 0, alignItems: "stretch" }))
     .style({ backgroundColor: colors.bg })
     .named(name);
   bindKeyboardScroll(screen, body);

@@ -103,6 +103,43 @@ lecodes app sync             # embed the compiled bundle + plugins into it
 lecodes app open             # open it in Xcode, build & run
 ```
 
+## Windows, macOS и Web
+
+На Windows и в браузере от 840 логических пикселей слева появляется навигация, а создание заказа и услуги переносится наверх. Формы и документы ограничены шириной 760 px, списки — 1120 px. При сужении окна возвращается нижняя панель. В нативных iOS и Android сохраняется мобильная компоновка.
+
+### Windows x64
+
+Выполните из `mobile/` с распакованным LeCodes Desktop 2.2.8. Оставьте `assets` и DLL рядом с файлом runtime.
+
+```powershell
+$env:LECODES_DESKTOP_EXE = 'D:\lecodes-desktop\lecodes-desktop.exe'
+lecodes.cmd --version
+lecodes.cmd app build desktop --entry main.ts -o dist/ScopeDiff-Windows-x64 --probe --frames 240 --zip
+```
+
+CLI 2.14.9 по умолчанию ищет архив Desktop 1.1.0, которого нет в манифесте загрузки CLI. Переменная указывает на проверенную локальную установку только для текущего процесса и его дочерних команд. Распакуйте весь ZIP и запустите `ScopeDiff.exe` из итоговой папки. В Windows Desktop 2.2.8 плагин `AudioRecorder` недоступен. Для голосового сценария интерфейс предлагает текстовый ввод. При проверке Windows-клиента нативный WebSocket до Amvera завершился ошибкой. В приложении предусмотрено резервное обновление по REST.
+
+### macOS
+
+CLI запускает сборку `.app` только на macOS. На Mac установите официальный Desktop для `arm64` (Apple Silicon) или `x86_64` (Intel). Проверьте местоположение исполняемого файла внутри `.app` и выполните из `mobile/`. [Релизы LeCodes Desktop](https://le.codes/ru/releases/)
+
+```sh
+uname -m
+export LECODES_DESKTOP_EXE="/Applications/LeCodes Desktop.app/Contents/MacOS/lecodes-desktop"
+lecodes app build desktop --entry main.ts -o "dist/ScopeDiff-macOS-$(uname -m)" --probe --zip --sign adhoc --no-notarize
+```
+
+`--sign adhoc` подходит для локальной проверки. Для распространения используйте `--sign 'Developer ID Application: …'` и `--notarize '<профиль notarytool>'` вместо `--sign adhoc --no-notarize`. Варианты macOS собираются и проверяются отдельно на соответствующей архитектуре.
+
+### Web
+
+```sh
+lecodes web build --entry main.ts -o dist/ScopeDiff-Web
+lecodes web preview dist/ScopeDiff-Web --port 4499 --no-open
+```
+
+Amvera разрешает тестовый origin `http://localhost:4499`. Для опубликованного браузерного приложения добавьте `https://oegpwopq.le.codes` в `CORS_ALLOWED_ORIGINS`. При отдельном хостинге добавьте точный origin этого сайта, включая схему и нестандартный порт. Запросам нужны preflight для `Authorization` и `Content-Type`, а также HTTP-методы из контракта. На нативных клиентах браузерный CORS не применяется. Настройки backend в рамках сборки не меняются.
+
 ## Layout
 
 - `main.ts` — the HTTP entry point. `dev-mock.ts` is the explicit mock entry.
