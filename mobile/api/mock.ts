@@ -199,6 +199,12 @@ export const mockApi: ApiClient = {
     const sentence = speech ? speech[0].toUpperCase() + speech.slice(1) + (/[.!?]$/.test(speech) ? "" : ".") : "";
     return { text: [currentText.trim(), sentence].filter(Boolean).join("\n").slice(0, 12000) };
   },
+  async transcribe({ kind }) {
+    const text = kind === "service_import" ? aiExamples.service : kind === "order_import" ? aiExamples.order
+      : kind === "proposal_revise" ? "Добавить анимацию." : kind === "proposal_create" ? aiExamples.changes
+        : "Алло-алло, раз-два-три.";
+    return { text };
+  },
   async createService(input) {
     return mutate((state) => {
       const service = { id: newId(), ...serviceData(input) };

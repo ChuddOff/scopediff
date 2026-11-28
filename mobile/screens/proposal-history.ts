@@ -1,5 +1,6 @@
 import type { ID, ProposalVersion } from "../../shared/types";
 import { api } from "../api/client";
+import { observeOrder } from "../api/realtime";
 import { compareVersions } from "../proposals/diff";
 import { categoryLabels, formatDate, formatMoney, priceSummary, proposalStatus, recentRounds } from "../proposals/model";
 import { resource } from "../ui/async";
@@ -8,7 +9,9 @@ import { colors, space, type } from "../ui/theme";
 
 export function versionHistory(orderId: ID, openVersion: (proposalId: ID, versionId: ID) => void) {
   const history = resource(async () => {
-    const { proposals } = await api.getOrder(orderId);
+    const order = await api.getOrder(orderId);
+    observeOrder(order);
+    const { proposals } = order;
     return Promise.all(recentRounds(proposals).map((proposal) => api.getProposal(proposal.id)));
   });
   return history.bind(page("proposal-history", pageBody(
@@ -28,7 +31,7 @@ export function versionHistory(orderId: ID, openVersion: (proposalId: ID, versio
           .onClick(() => openVersion(proposal.id, version.id))),
       ).style({ gap: space.sm });
     }), space.md),
-  ), { onBack: () => Router.pop() }));
+  ), { onBack: () => Router.pop() }), true, { orderId });
 }
 
 function totalLabel(version: ProposalVersion) {

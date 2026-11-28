@@ -2,7 +2,7 @@ import type {
   ApiError, EnhanceDescriptionResult, ID, Order, OrderDetail, OrderImportResult, OrderSummary, PdfLink, Proposal,
   ProposalDetail, ProposalResult, PublicProposal, PublicResponse, Service, SessionResponse, VersionAction,
 } from "../../shared/types";
-import { validateAiInput } from "./ai-input";
+import { maxRequestBytes, requestHeaderReserve, uploadLimit, utf8Bytes, validateAiInput, validateAudio } from "./ai-input";
 import type { AiInput, ApiClient } from "./client";
 
 export interface HttpApi extends ApiClient {
@@ -32,6 +32,7 @@ type Request = {
   accept?: string;
   list?: boolean;
   analysis?: boolean;
+  timeout?: number;
 };
 
 class HttpError extends Error implements ApiError {
@@ -48,7 +49,7 @@ const statusErrors: Record<number, [string, string]> = {
   401: ["UNAUTHORIZED", "Сервер не принял сохранённую сессию."],
   404: ["NOT_FOUND", "Запись не найдена или недоступна."],
   409: ["CONFLICT", "Данные изменились. Обновите экран перед повторной попыткой."],
-  413: ["FILE_TOO_LARGE", "Проверьте размер и количество скриншотов."],
+  413: ["FILE_TOO_LARGE", "Сервер отклонил запрос из-за размера. Сократите текст или уменьшите размер вложений."],
   422: ["VALIDATION_ERROR", "Сервер не смог обработать введённые данные."],
   429: ["RATE_LIMITED", "Слишком много запросов. Попробуйте немного позже."],
   502: ["AI_FAILED", "Не удалось обработать запрос с помощью AI. Попробуйте ещё раз."],
@@ -83,13 +84,12 @@ function reportFailure(response: FetchResponse, mayHaveWritten: boolean, secrets
 
 const uncertainMessage = "Сервер не подтвердил результат. Проверьте данные перед повторной отправкой.";
 
-function toForm(input: AiInput, extra?: { serviceId: ID } | { expectedVersionId: ID }) {
-  const { text, files } = validateAiInput(input);
+function toForm(input: AiInput, extra: Record<string, string> = {}) {
+  const { text, files } = validateAiInput(input, extra);
   const form = new FormData();
   if (text) form.append("text", text);
   for (const file of files) form.append("files", file);
-  if (extra && "serviceId" in extra) form.append("serviceId", extra.serviceId);
-  if (extra && "expectedVersionId" in extra) form.append("expectedVersionId", extra.expectedVersionId);
+  for (const [key, value] of Object.entries(extra)) form.append(key, value);
   return form;
 }
 
@@ -117,12 +117,16 @@ export function createHttpApi(configuredBaseUrl: string, dependencies: Dependenc
     const headers: Record<string, string> = { Accept: spec.accept ?? "application/json" };
     if (privateToken) headers.Authorization = `Bearer ${privateToken}`;
     if (spec.json !== undefined) headers["Content-Type"] = "application/json";
-    const body = spec.form ?? (spec.json === undefined ? undefined : JSON.stringify(spec.json));
+    const json = spec.json === undefined ? undefined : JSON.stringify(spec.json);
+    if (json !== undefined && utf8Bytes(json) + requestHeaderReserve > maxRequestBytes) {
+      throw uploadLimit("Данные превышают лимит запроса в 10 МБ. Сократите текст и попробуйте снова.");
+    }
+    const body = spec.form ?? json;
     const mayHaveWritten = spec.method !== "GET" && spec.access !== "session" && !spec.analysis;
     let response: FetchResponse | undefined;
     try {
       response = await request(`${baseUrl}${path}`, {
-        method: spec.method, headers, body, timeout: spec.form || spec.analysis ? 90_000 : 20_000,
+        method: spec.method, headers, body, timeout: spec.timeout ?? (spec.form || spec.analysis ? 90_000 : 20_000),
         cache: spec.method === "GET" ? "no-store" : undefined,
       });
     } catch { /* The SDK reports timeouts and transport errors through the same channel. */ }
@@ -203,6 +207,12 @@ export function createHttpApi(configuredBaseUrl: string, dependencies: Dependenc
     demo: false,
     allowInitialSessionRetry() { initialSessionFailure = undefined; },
     async initializeSession() { await sessionToken(); },
+    async openProposalSocket() {
+      if (!online()) throw new HttpError(0, "OFFLINE", "Нет подключения к интернету.");
+      const token = await sessionToken();
+      const socket = new WebSocket(baseUrl.replace(/^https:/i, "wss:") + "/ws");
+      return { socket, authenticate: () => socket.send(JSON.stringify({ type: "auth", token })) };
+    },
     health: () => sendJson("/health", { method: "GET", status: 200, access: "public" }),
     listServices: () => get<Service[]>("/services", true),
     getService: (id) => get<Service>(service(id)),
@@ -211,6 +221,29 @@ export function createHttpApi(configuredBaseUrl: string, dependencies: Dependenc
     deleteService: (id) => remove(service(id)),
     async importServices(input) {
       return sendJson<Service[]>("/services/import", { method: "POST", status: 201, form: toForm(input), list: true });
+    },
+    async transcribe({ audio, kind, title, context, currentText }) {
+      const fields = { kind, title, context, currentText };
+      validateAudio(audio, fields);
+      const form = new FormData();
+      // LeCodes accepts a native File and filename, and has no multipart MIME override.
+      form.append("audio", audio, audio.name);
+      for (const [key, value] of Object.entries(fields)) form.append(key, value);
+      try {
+        const result = await sendJson<{ text: unknown }>("/ai/transcribe", {
+          method: "POST", status: 200, form, analysis: true, timeout: 240_000,
+        });
+        if (typeof result.text !== "string" || !result.text.trim()) throw unexpectedResponse(200, false);
+        return { text: result.text.trim() };
+      } catch (error) {
+        if (error instanceof HttpError && [404, 405, 501].includes(error.status)) {
+          throw new HttpError(error.status, "SERVICE_UNAVAILABLE", "Серверное распознавание пока недоступно. Можно продолжить текстом.");
+        }
+        if (error instanceof HttpError && error.status === 413) {
+          throw new HttpError(413, "FILE_TOO_LARGE", "Сервер отклонил размер аудиофайла. Попробуйте запись покороче или продолжите текстом.");
+        }
+        throw error;
+      }
     },
     async enhanceDescription(input) {
       const path = "/ai/enhance-description";

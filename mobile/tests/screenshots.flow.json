@@ -1,0 +1,26 @@
+{
+  "name": "Накопительный выбор десяти скриншотов, превышение лимита и удаление",
+  "steps": [
+    { "tap": "tab-services" },
+    { "tap": "import-services" },
+    { "tap": "method-screenshots", "expect": { "text": "0 из 10" } },
+    { "expect": { "text": "0 / 9,5 МБ" } },
+    { "tap": "pick-screenshots", "pick": { "name": "1.png", "width": 24, "height": 24 }, "expect": { "text": "1 из 10" } },
+    { "tap": "pick-screenshots", "pick": { "name": "2.png", "width": 24, "height": 24 }, "expect": { "text": "2 из 10" } },
+    { "tap": "pick-screenshots", "pick": { "name": "3.png", "width": 24, "height": 24 }, "expect": { "text": "3 из 10" } },
+    { "tap": "pick-screenshots", "pick": { "name": "4.png", "width": 24, "height": 24 }, "expect": { "text": "4 из 10" } },
+    { "tap": "pick-screenshots", "pick": { "name": "5.png", "width": 24, "height": 24 }, "expect": { "text": "5 из 10" } },
+    { "tap": "pick-screenshots", "pick": { "name": "6.png", "width": 24, "height": 24 }, "expect": { "text": "6 из 10" } },
+    { "tap": "pick-screenshots", "pick": { "name": "7.png", "width": 24, "height": 24 }, "expect": { "text": "7 из 10" } },
+    { "tap": "pick-screenshots", "pick": { "name": "8.png", "width": 24, "height": 24 }, "expect": { "text": "8 из 10" } },
+    { "tap": "pick-screenshots", "pick": { "name": "9.png", "width": 24, "height": 24 }, "expect": { "text": "9 из 10" } },
+    { "tap": "pick-screenshots", "expect": { "text": "9 из 10" } },
+    { "tap": "pick-screenshots", "pick": { "name": "10.png", "width": 24, "height": 24 }, "expect": { "text": "10 из 10", "notNode": "pick-screenshots" } },
+    { "tap": "remove-screenshot-10", "expect": { "text": "9 из 10", "node": "pick-screenshots" } },
+    { "tap": "pick-screenshots", "pick": [{ "name": "10.png", "width": 24, "height": 24 }, { "name": "11.png", "width": 24, "height": 24 }], "expect": { "text": "Остальные файлы не добавлены.", "notNode": "pick-screenshots" } },
+    { "expect": { "text": "10 из 10" } },
+    { "tap": "remove-screenshot-3", "expect": { "text": "9 из 10", "notText": "3.png" } },
+    { "tap": "pick-screenshots", "pick": { "name": "12.png", "width": 24, "height": 24 }, "expect": { "text": "10 из 10" } },
+    { "tap": "submit-ai", "expect": { "text": "Дизайн рассылки", "node": "import-services" } }
+  ]
+}

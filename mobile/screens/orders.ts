@@ -1,5 +1,6 @@
 import type { OrderStatus, OrderSummary } from "../../shared/types";
 import { api } from "../api/client";
+import { observeOrderList, observeOrder } from "../api/realtime";
 import { resource } from "../ui/async";
 import { cardStyle, emptyState, page, pageBody, pageTitle, primaryButton } from "../ui/components";
 import { colors, radius, space, type } from "../ui/theme";
@@ -54,7 +55,11 @@ function activeCount(count: () => number | null) {
 
 export function ordersScreen(onCreate: () => void, onOpen: (id: string) => void, onBack?: () => void) {
   const filter = signal<OrderStatus>("active");
-  const orders = resource(api.listOrders);
+  const orders = resource(async () => {
+    const list = await api.listOrders();
+    for (const id of observeOrderList(list)) void api.getOrder(id).then((detail) => observeOrder(detail, true)).catch(() => {});
+    return list;
+  });
 
   function filterButton(status: OrderStatus, label: string) {
     return UIButton(UIText(label).style({
@@ -93,5 +98,5 @@ export function ordersScreen(onCreate: () => void, onOpen: (id: string) => void,
   return orders.bind(page("orders", pageBody(heading, filters, list), {
     action: primaryButton("Новый заказ", "new-order", onCreate, assetIcon("lucide:plus")),
     onBack,
-  }));
+  }), true, {});
 }

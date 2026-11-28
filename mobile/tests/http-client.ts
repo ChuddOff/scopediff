@@ -63,6 +63,11 @@ async function requestRoutes() {
       check(options.body === JSON.stringify(dictation), "Dictation fields did not reach the transport");
       return response(200, { text: "Основное описание. Затем проверить на телефоне." });
     }
+    if (path === "/ai/transcribe") {
+      check(options.method === "POST" && !options.headers?.["Content-Type"], "Audio requires native multipart");
+      check(options.body instanceof FormData && options.timeout === 240_000, "Audio request lost its multipart body or timeout");
+      return response(200, { text: "DaVinci Resolve, 1500 рублей." });
+    }
     const status = statuses[`${options.method} ${path}`] ?? 200;
     if (status === 204) return response(204);
     if (["/orders", "/services", "/services/import", "/orders/o/proposals"].includes(path) &&
@@ -99,7 +104,11 @@ async function requestRoutes() {
   await api.respondPublic("share fixture", { action: "approve", expectedVersionId: "v" });
   check((await api.enhanceDescription(dictation)).text.endsWith("на телефоне."), "Dictation response text was lost");
   const png = new File(0, "пример.png", 1024);
-  await api.importServices({ text: "Одна услуга", files: [png] });
+  const audio = new File(0, "voice.webm", 1024);
+  check((await api.transcribe({ kind: "order_import", audio, title: "", context: "Видеомонтаж", currentText: "" })).text.includes("DaVinci Resolve"),
+    "Transcription text was lost");
+  const boundaryFiles = [new File(0, "one.png", 5_000_000), new File(0, "two.webp", 4_500_000)];
+  await api.importServices({ text: "Одна услуга", files: boundaryFiles });
   await api.importOrder({ text: "Переписка", files: [png], serviceId: "s" });
   await api.createProposal("o", { files: [png] });
   await api.reviseProposal("p", { text: "Замечания", expectedVersionId: "v" });
@@ -161,7 +170,18 @@ async function failedRequests() {
   check(isOutcomeUnknown(await rejects(() => api.deleteOrder("o"), "NETWORK_ERROR", 0)), "Transport failure must flag uncertain write");
   check(outbound === beforeTimeout + 1, "Write was retried automatically");
   await rejects(() => api.importServices({ files: [new File(0, "large.png", 5 * 1024 * 1024 + 1)] }), "FILE_TOO_LARGE", 413);
-  await rejects(() => api.importServices({ files: Array.from({ length: 4 }, () => new File(0, "photo.png", 100)) }), "FILE_TOO_LARGE", 413);
+  await rejects(() => api.importServices({ files: Array.from({ length: 11 }, () => new File(0, "photo.png", 100)) }), "FILE_TOO_LARGE", 413);
+  await rejects(() => api.importOrder({ files: [new File(0, "one.png", 5_000_000), new File(0, "two.png", 4_500_001)] }), "FILE_TOO_LARGE", 413);
+  await rejects(() => api.reviseProposal("p", {
+    text: "я🚀".repeat(84_000), files: [new File(0, "one.png", 5_000_000), new File(0, "two.png", 4_500_000)],
+    expectedVersionId: "v",
+  }), "FILE_TOO_LARGE", 413);
+  await rejects(() => api.transcribe({
+    kind: "service", audio: new File(0, "recording.webm", 9_500_001), title: "", context: "", currentText: "",
+  }), "FILE_TOO_LARGE", 413);
+  await rejects(() => api.transcribe({
+    kind: "service", audio: new File(0, "recording.webm", 9_500_000), title: "", context: "речь\n".repeat(70_000), currentText: "",
+  }), "FILE_TOO_LARGE", 413);
   check(outbound === beforeTimeout + 1, "Invalid files reached the network");
 }
 

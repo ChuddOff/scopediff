@@ -1,2 +1,2 @@
-// Fill this in after the team's FastAPI HTTPS deployment is available. Include /api/v1.
-export const apiBaseUrl = "https://scopediff-stage0-api.onrender.com/api/v1";
+// HTTPS base URL for the team's FastAPI deployment, including /api/v1.
+export const apiBaseUrl = "https://scopediff-api-andor.msk1.amvera.tech/api/v1";

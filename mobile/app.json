@@ -2,6 +2,6 @@
   "name": "ScopeDiff",
   "plugins": {
     "native-ui": "*",
-    "speech": "*"
+    "audio-recorder": "*"
   }
 }

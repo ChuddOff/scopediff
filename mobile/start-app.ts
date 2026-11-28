@@ -1,10 +1,12 @@
 import { configureApi, type ApiClient } from "./api/client";
+import { startProposalUpdates } from "./api/realtime";
 import { newOrder, newService, openOrder, openService } from "./navigation";
 import { ordersScreen } from "./screens/orders";
 import { servicesScreen } from "./screens/services";
 
 export function startApp(client: ApiClient) {
   configureApi(client);
+  if (client.openProposalSocket) startProposalUpdates(client.openProposalSocket, openOrder);
   const tabs = UITabs({
     orders: {
       label: "Заказы",

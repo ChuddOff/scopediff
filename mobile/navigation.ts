@@ -1,4 +1,4 @@
-import type { ID, Order, Proposal, Service } from "../shared/types";
+import type { ID, Order, Proposal, ProposalVersion, Service } from "../shared/types";
 import { api } from "./api/client";
 import { isOpen } from "./proposals/model";
 import { aiInputScreen, type AiMode } from "./screens/ai-input";
@@ -21,7 +21,7 @@ function orderPage(id: ID) {
 }
 
 function proposalPage(orderId: ID, historical?: { proposalId: ID; versionId: ID }): UIScreen {
-  return proposalScreen(orderId, historical, (order, proposal, mode) => openChanges(order, proposal, true, mode),
+  return proposalScreen(orderId, historical, (order, proposal, mode, version) => openChanges(order, proposal, true, mode, version),
     (proposalId, versionId) => Router.push(proposalPage(orderId, { proposalId, versionId })));
 }
 
@@ -62,12 +62,20 @@ export function newOrder(service?: Service) {
   }, service));
 }
 
-function openChanges(order: Order, proposal?: Proposal, returnToWorkspace = false, inputMode?: AiMode) {
+function openChanges(order: Order, proposal?: Proposal, returnToWorkspace = false, inputMode?: AiMode, version?: ProposalVersion) {
   const title = proposal ? "Изменить правки" : returnToWorkspace ? "Дополнить правки" : "Создать правки";
   let target = proposal;
   const input = (mode: AiMode) => aiInputScreen({
     entity: "changes", mode, title, button: "Обработать пожелания",
-    context: `Заказ: ${order.title}\n${order.agreements}`.slice(0, 12000),
+    contextTitle: order.title,
+    voiceKind: proposal ? "proposal_revise" : "proposal_create",
+    context: [
+      version ? `Текущие правки: ${JSON.stringify({ items: version.items.map(({ title, description, category, price }) =>
+        ({ title, description, category, price })), conditions: version.conditions, deadline: version.deadline })}` : "",
+      order.serviceSnapshot ? `Услуга: ${order.serviceSnapshot.name}. ${order.serviceSnapshot.description}` : "",
+      order.agreements ? `Договорённости: ${order.agreements}` : "",
+      order.completedWork ? `Выполнено: ${order.completedWork}` : "",
+    ].filter(Boolean).join("\n"),
     submit: (input) => target
       ? api.reviseProposal(target.id, { ...input, expectedVersionId: target.currentVersionId })
       : api.createProposal(order.id, input),

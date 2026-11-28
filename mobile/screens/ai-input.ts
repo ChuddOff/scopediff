@@ -1,11 +1,13 @@
 import type { ID, Service } from "../../shared/types";
-import { api, isConflict, isOutcomeUnknown, type AiInput } from "../api/client";
+import { maxBinaryBytes, maxScreenshots, uploadBytes, validateScreenshots } from "../api/ai-input";
+import { api, errorMessage, isConflict, isOutcomeUnknown, type AiInput, type TranscriptionKind } from "../api/client";
 import { errorNotice, mutation } from "../ui/async";
-import { aiNote, cardStyle, hint, icon, iconTile, page, pageBody, pageTitle, primaryButton, secondaryButton } from "../ui/components";
+import { aiNote, cardStyle, hint, icon, page, pageBody, pageTitle, primaryButton, progressBar, secondaryButton } from "../ui/components";
 import { dictationField } from "../ui/dictation-field";
 import { field, fieldLabel, textArea } from "../ui/fields";
 import { servicePicker } from "../ui/service-picker";
-import { speechCapture } from "../ui/speech";
+import { screenshotOptimizer } from "../ui/screenshot-files";
+import { audioInput, maxRecordingSeconds, recordingDetails, recordingTime, type Recorder } from "../ui/speech";
 import { colors, radius, space, type } from "../ui/theme";
 
 export type AiMode = "voice" | "screenshots" | "text";
@@ -16,6 +18,9 @@ type AiScreenOptions<T> = {
   button: string;
   preset?: Service;
   context?: string;
+  contextTitle?: string;
+  voiceKind?: TranscriptionKind;
+  recorder?: () => Recorder | null;
   submit: (input: AiInput, serviceId?: ID) => Promise<T>;
   onSaved: (result: T) => void;
   onReview?: () => Promise<void> | void;
@@ -27,41 +32,92 @@ export function aiInputScreen<T>(options: AiScreenOptions<T>) {
   const needsReview = signal(false);
   const example = api.demoExamples?.[options.entity];
   const picker = options.entity === "order" ? servicePicker(options.preset ?? null) : null;
-  const screenshots = signal<File[]>([]);
+  const screenshots = signal<readonly File[]>([]);
+  const optimize = screenshotOptimizer();
   const picking = signal(false);
+  const optimizing = signal(false);
+  const screenshotInfo = signal("");
   const inputError = signal("");
-  const showVoiceText = signal(!SpeechRecognizer.supported);
+  const voiceAvailable = options.mode === "voice" && (Boolean(options.recorder) || AudioRecorder.supported);
+  const showVoiceText = signal(!voiceAvailable);
+  const fullTranscript = signal("");
   const voiceText = options.mode === "voice" ? textArea("ai-text", "Опишите пожелания или вставьте переписку", "") : null;
+  const context = () => {
+    const service = picker?.selected.value;
+    return [options.context ?? (options.entity === "service" ? "Импорт услуг фрилансера: состав работ, ограничения, условия."
+      : options.entity === "order" ? "Импорт заказа: задача, условия и выполненная работа." : ""),
+    service ? `Услуга: ${service.name}. ${service.description}` : ""].filter(Boolean).join("\n");
+  };
   const written = options.mode === "voice" ? null : dictationField(
     "ai-text", options.mode === "screenshots" ? "Комментарий" : "Пожелания",
     options.mode === "screenshots" ? "Что важно учесть в переписке" : "Вставьте переписку или опишите, что нужно изменить", "",
     {
       kind: options.entity === "changes" ? "change_item" : options.entity,
-      title: () => options.title,
-      context: () => {
-        const service = picker?.selected.value;
-        return [options.context, service ? `Услуга: ${service.name}. ${service.description}` : ""].filter(Boolean).join("\n");
-      },
+      audioKind: options.mode === "screenshots" ? "comment" : undefined,
+      title: () => options.contextTitle ?? options.title, context,
       minHeight: options.mode === "text" ? 180 : 82,
     },
   );
   const text = voiceText ?? written!.input;
   let visible = false;
-  const speech = speechCapture((transcript) => {
-    text.value = [text.value.trim(), transcript].filter(Boolean).join("\n").slice(0, 12000);
-    showVoiceText.value = true;
-  }, (error) => {
-    inputError.value = error;
-    showVoiceText.value = true;
-  });
+  let voiceServiceId: ID | undefined;
+
+  function requireReview(error: unknown) {
+    needsReview.value = Boolean(options.onReview) && (isConflict(error) || isOutcomeUnknown(error));
+  }
+
+  const capture = audioInput(
+    () => {
+      voiceServiceId = picker?.selected.value?.id ?? undefined;
+      return {
+        kind: options.voiceKind ?? (options.entity === "service" ? "service_import"
+          : options.entity === "order" ? "order_import" : "proposal_create"),
+        title: options.contextTitle ?? picker?.selected.value?.name ?? "",
+        context: context(), currentText: text.value,
+      };
+    },
+    async (transcript, recorded, isCurrent) => {
+      const result = await options.submit({ text: [recorded.currentText.trim(), transcript].filter(Boolean).join("\n") }, voiceServiceId);
+      if (isCurrent()) options.onSaved(result);
+    },
+    { create: options.recorder, onError: requireReview },
+  );
+
+  function screenshotFields() {
+    const fields: Record<string, string> = { text: text.value.trim() };
+    const selectedService = picker?.selected.value?.id;
+    if (selectedService) fields.serviceId = selectedService;
+    return fields;
+  }
+
+  async function prepareScreenshots() {
+    const original = screenshots.value;
+    optimizing.value = true;
+    try {
+      const optimized = await optimize(original, screenshotFields());
+      if (!visible) return;
+      screenshots.value = optimized;
+      const count = optimized.filter((file, index) => file !== original[index]).length;
+      if (count) screenshotInfo.value = `Оптимизировано без уменьшения разрешения: ${count}.`;
+      validateScreenshots(optimized, screenshotFields());
+    } finally {
+      optimizing.value = false;
+    }
+  }
 
   async function pickScreenshots() {
-    if (picking.value || save.pending.value) return;
+    if (picking.value || optimizing.value || save.pending.value || screenshots.value.length >= maxScreenshots) return;
     inputError.value = "";
     picking.value = true;
     try {
       const files = await openFilePicker({ accept: "image/png,image/jpeg,image/webp", multiple: true });
-      if (visible && files.length) screenshots.value = files;
+      if (!visible || !files.length) return;
+      const remaining = maxScreenshots - screenshots.value.length;
+      screenshots.value = [...screenshots.value, ...files.slice(0, remaining)];
+      screenshotInfo.value = "";
+      const overflow = files.length > remaining ? "Помещается до 10 изображений. Остальные файлы не добавлены." : "";
+      try { await prepareScreenshots(); } catch (error) { inputError.value = errorMessage(error); }
+      if (overflow) inputError.value = [overflow, inputError.value].filter(Boolean).join(" ");
     } catch {
       if (visible) inputError.value = "Не удалось открыть выбор файлов. Попробуйте снова.";
     } finally {
@@ -69,65 +125,135 @@ export function aiInputScreen<T>(options: AiScreenOptions<T>) {
     }
   }
 
+  const recording = () => capture.phase.value === "recording";
   const voiceStatus = () => {
-    switch (speech.state.value) {
+    switch (capture.phase.value) {
       case "starting": return "Включаем микрофон…";
-      case "recording": return "Идёт запись · нажмите, чтобы остановить";
-      case "stopping": return "Завершаем запись…";
-      default: return "Нажмите, чтобы начать запись";
+      case "recording": return "Идёт запись";
+      case "finishing": return "Сохраняем запись…";
+      case "transcribing": return "Отправляем аудио на распознавание…";
+      case "processing": return api.demo ? "Демо: обрабатываем запись…" : "Обрабатываем с AI…";
+      default: return capture.clip.value ? "Запись сохранена" : "Нажмите, чтобы начать запись";
     }
   };
   const voiceInput = voiceText && UIColumn(
-    SpeechRecognizer.supported ? UIColumn(
-      UIButton(UIColumn(() => [icon(speech.state.value === "recording" ? assetIcon("lucide:square") : assetIcon("lucide:mic"), colors.accentInk, 34)]))
-        .style({ width: 82, height: 82, borderRadius: 24, backgroundColor: colors.ai, $pressed: { backgroundColor: colors.aiStrong } })
+    voiceAvailable ? UIColumn(
+      UIButton(UIColumn(() => [icon(recording() ? assetIcon("lucide:square") : assetIcon("lucide:mic"),
+        recording() ? colors.danger : colors.accentInk, 30)]))
+        .style({
+          width: 78, height: 78, borderRadius: 39,
+          backgroundColor: () => recording() ? colors.dangerSurface : colors.ai,
+          opacity: () => capture.clip.value || (capture.busy() && !recording()) ? 0.55 : 1,
+        })
         .named("dictate").onClick(() => {
-          if (save.pending.value) return;
-          inputError.value = "";
+          if (save.pending.value || review.pending.value) return;
           text.blur();
-          void speech.toggle();
+          void capture.toggle();
         }),
-      UIText(voiceStatus).style({ ...type.label, textAlign: "center", color: colors.textMuted }),
-    ).style({ alignItems: "center", gap: space.md, paddingVertical: space.xl }) : hint("Распознавание речи недоступно. Введите текст вручную."),
-    field("Текст", voiceText).style({ display: () => showVoiceText.value ? "flex" : "none" }),
-    SpeechRecognizer.supported ? secondaryButton("Ввести текст", "voice-use-text", () => { showVoiceText.value = true; })
-      .style({ display: () => showVoiceText.value || speech.state.value !== "idle" ? "none" : "flex" }) : null,
+      UIText(() => recordingTime(capture.elapsed.value)).style({
+        ...type.card, fontSize: 24, lineHeight: 32, display: () => recording() ? "flex" : "none",
+      }),
+      UIColumn(
+        progressBar(() => capture.elapsed.value / maxRecordingSeconds),
+        hint(`Максимум ${recordingTime(maxRecordingSeconds)}`).style({ textAlign: "center" }),
+      ).style({ width: "100%", gap: space.sm, display: () => recording() ? "flex" : "none" }),
+      UIText(voiceStatus).style({ ...type.card, textAlign: "center" }),
+      hint("Нажмите, чтобы завершить").style({ display: () => recording() ? "flex" : "none" }),
+    ).style({ alignItems: "center", gap: space.md, paddingVertical: space.xl }) : hint("Запись недоступна. Введите текст вручную."),
+    errorNotice(capture.message),
+    secondaryButton("Отменить запись", "cancel-audio", () => capture.cancel())
+      .style({ display: () => recording() || capture.phase.value === "starting" ? "flex" : "none" }),
+    UIColumn(
+      hint(() => capture.clip.value ? recordingDetails(capture.clip.value) : ""),
+      secondaryButton("Поделиться аудиофайлом", "share-recorded-audio", () => {
+        const clip = capture.clip.value;
+        if (clip && !capture.busy()) share(clip.file, recordingDetails(clip));
+      }),
+      secondaryButton(() => capture.transcript.value ? "Повторить обработку" : "Отправить аудио",
+        "retry-audio", () => { if (!needsReview.value && !review.pending.value && !save.pending.value) void capture.send(); })
+        .style({ display: () => needsReview.value ? "none" : "flex" }),
+      secondaryButton("Использовать расшифровку", "use-audio-text", () => {
+        const combined = [text.value.trim(), capture.transcript.value].filter(Boolean).join("\n");
+        if (combined.length > 12000) {
+          capture.message.value = "Расшифровка слишком длинная. Скопируйте нужный фрагмент из поля ниже.";
+          fullTranscript.value = capture.transcript.value;
+          return;
+        }
+        text.value = combined;
+        fullTranscript.value = "";
+        capture.discard();
+        showVoiceText.value = true;
+      }).style({ display: () => capture.transcript.value ? "flex" : "none" }),
+      secondaryButton("Удалить запись", "discard-audio", capture.discard),
+    ).style({ gap: space.sm, display: () => capture.clip.value && !capture.busy() ? "flex" : "none" }),
+    UIColumn(() => fullTranscript.value
+      ? [field("Расшифровка", textArea("voice-transcript", "", fullTranscript.value, 250000, 72))]
+      : []).style({ display: () => fullTranscript.value ? "flex" : "none" }),
+    field("Текст", voiceText).style({ display: () => showVoiceText.value && !capture.busy() ? "flex" : "none" }),
+    voiceAvailable ? secondaryButton("Ввести текст", "voice-use-text", () => {
+      if (capture.phase.value === "starting") capture.cancel();
+      showVoiceText.value = true;
+    }).style({ display: () => !showVoiceText.value &&
+      (capture.phase.value === "idle" || capture.phase.value === "starting") ? "flex" : "none" }) : null,
   ).style({ gap: space.sm });
+
+  const fileSlot = (index: number) => UIColumn(() => {
+    const file = screenshots.value[index];
+    if (!file) return [];
+    return [UIColumn(
+        UIRow(UIText(String(index + 1)).style(type.label), UIButton(icon(assetIcon("lucide:x"), colors.textMuted, 16))
+          .style({ width: 40, height: 40, borderRadius: radius.control, $pressed: { backgroundColor: colors.control } })
+          .named(`remove-screenshot-${index + 1}`).onClick(() => {
+            if (save.pending.value || picking.value || optimizing.value) return;
+            inputError.value = "";
+            screenshotInfo.value = "";
+            screenshots.value = screenshots.value.filter((_, position) => position !== index);
+          })).style({ justifyContent: "space-between", paddingLeft: space.sm, alignItems: "center" }),
+        UIImage(file).style({ width: "100%", height: 62, borderRadius: space.xs, objectFit: "contain" }),
+        UIText(file.name).style({ ...type.small, lineClamp: 1, paddingHorizontal: space.sm, paddingBottom: space.sm }),
+    ).style({ ...cardStyle, minHeight: 105, borderRadius: radius.control })];
+  }).style({ flex: 1, minWidth: 0 });
 
   const fileInput = options.mode === "screenshots" && UIColumn(
+    UIRow(UIText("Изображения").style(type.card), hint(() => `${screenshots.value.length} из ${maxScreenshots}`))
+      .style({ justifyContent: "space-between", alignItems: "center", gap: space.sm }),
+    UIColumn(Array.from({ length: Math.ceil(maxScreenshots / 3) }, (_, row) =>
+      UIRow(fileSlot(row * 3), fileSlot(row * 3 + 1), fileSlot(row * 3 + 2)).style({
+        gap: space.sm, display: () => row * 3 < screenshots.value.length ? "flex" : "none",
+      }))).style({ gap: space.sm }),
+    UIRow(hint("Общий размер"), hint(() => {
+      const mb = uploadBytes(screenshots.value) / 1_000_000;
+      return `${(Math.ceil(mb * 100) / 100).toFixed(2).replace(/0+$/, "").replace(/\.$/, "").replace(".", ",")} / 9,5 МБ`;
+    })).style({ justifyContent: "space-between", alignItems: "center" }),
+    progressBar(() => uploadBytes(screenshots.value) / maxBinaryBytes),
     UIButton(
-      iconTile(assetIcon("lucide:images")),
-      UIText(() => picking.value ? "Открываем выбор…" : screenshots.value.length ? "Заменить скриншоты" : "Выбрать скриншоты")
-        .style({ ...type.card, color: colors.accentInk, textAlign: "center" }),
-      UIText("До 3 изображений PNG, JPEG или WebP, каждое до 5 МБ.").style({ ...type.small, color: colors.textMuted, textAlign: "center" }),
+      icon(assetIcon("lucide:plus"), colors.accent, 18),
+      UIText(() => optimizing.value ? "Оптимизируем изображения…" : picking.value ? "Открываем выбор…" : "Добавить")
+        .style({ ...type.label, color: colors.accentInk }),
     ).style({
-      ...cardStyle, flexDirection: "column", minHeight: 132, gap: space.sm, padding: space.lg,
+      ...cardStyle, minHeight: 48, gap: space.sm, display: () => screenshots.value.length < maxScreenshots ? "flex" : "none",
       $pressed: { backgroundColor: colors.ai },
     }).named("pick-screenshots").onClick(() => { void pickScreenshots(); }),
-    UIColumn(() => screenshots.value.map((file, index) => UIRow(
-      UIImage(file).style({ width: 44, height: 44, borderRadius: space.sm, objectFit: "cover", flexShrink: 0 }),
-      UIText(file.name).style({ ...type.small, flex: 1, minWidth: 0, lineClamp: 2 }),
-      UIButton(icon(assetIcon("lucide:x"), colors.textMuted, 16))
-        .style({ width: 44, height: 44, borderRadius: radius.control, $pressed: { backgroundColor: colors.control } })
-        .named(`remove-screenshot-${index + 1}`).onClick(() => {
-          if (save.pending.value) return;
-          screenshots.value = screenshots.value.filter((_, position) => position !== index);
-        }),
-    ).style({ ...cardStyle, padding: space.sm, gap: space.sm, alignItems: "center" }))).style({ gap: space.sm }),
+    hint(() => screenshotInfo.value).style({ display: () => screenshotInfo.value ? "flex" : "none" }),
+    hint("PNG, JPEG или WebP, до 5 МиБ на изображение."),
   ).style({ gap: space.sm });
 
-  function submit() {
-    if (picking.value || speech.state.value !== "idle" || written?.busy() || review.pending.value) return;
+  async function submit() {
+    if (picking.value || optimizing.value || capture.busy() || written?.busy() || review.pending.value || save.pending.value) return;
     if (needsReview.value && options.onReview) {
       void review.run(async () => options.onReview?.(), () => { needsReview.value = false; });
       return;
     }
     inputError.value = "";
-    const input = { text: text.value, files: screenshots.value };
+    if (options.mode === "screenshots") {
+      try { await prepareScreenshots(); } catch (error) {
+        if (visible) inputError.value = errorMessage(error);
+        return;
+      }
+      if (!visible) return;
+    }
     const serviceId = picker?.selected.value?.id ?? undefined;
-    void save.run(() => options.submit(input, serviceId), options.onSaved, (error) => {
-      needsReview.value = Boolean(options.onReview) && (isConflict(error) || isOutcomeUnknown(error));
-    });
+    void save.run(() => options.submit({ text: text.value, files: screenshots.value }, serviceId), options.onSaved, requireReview);
   }
 
   const screen = page(options.entity === "changes" ? "change-input" : `import-${options.entity}-${options.mode}`, pageBody(
@@ -136,19 +262,23 @@ export function aiInputScreen<T>(options: AiScreenOptions<T>) {
     voiceInput,
     fileInput,
     written?.node,
-    api.demo ? aiNote("Демонстрационный режим", options.mode === "screenshots"
-      ? "Для скриншотов используются готовые примеры. Изображения остаются на устройстве."
+    api.demo ? aiNote("Демонстрационный режим", options.mode === "voice" ? "Запись обрабатывается на демонстрационном примере."
+      : options.mode === "screenshots" ? "Для скриншотов используются готовые примеры. Изображения остаются на устройстве."
       : "Текст обрабатывается локально. Перечислите пожелания с новой строки.")
       : aiNote(options.mode === "text" ? "Помогите AI понять пожелания" : "Перед отправкой в AI",
         "Оставьте только нужные фрагменты и уберите личные данные. Материалы будут переданы для обработки AI."),
     example ? secondaryButton("Заполнить пример", "ai-example", () => {
-      if (speech.state.value !== "idle" || written?.busy() || save.pending.value) return;
+      if (capture.busy() || written?.busy() || save.pending.value) return;
       text.value = example;
       showVoiceText.value = true;
     }) : null,
   ), {
     feedback: errorNotice(() => inputError.value || review.error.value || save.error.value),
-    onBack: () => { if (!save.pending.value && !review.pending.value) Router.pop(); },
+    onBack: () => {
+      if (save.pending.value || review.pending.value || capture.phase.value === "processing") return;
+      Router.pop();
+    },
+    actionVisible: () => options.mode !== "voice" || !capture.busy() && (showVoiceText.value || needsReview.value),
     action: primaryButton(() => {
       if (save.pending.value) return api.demo ? "Обрабатываем…" : "Обрабатываем с AI…";
       if (review.pending.value) return "Обновляем данные…";
@@ -158,7 +288,7 @@ export function aiInputScreen<T>(options: AiScreenOptions<T>) {
   if (picker) screen.widgets(picker.modal);
   return screen.onOpen(() => { visible = true; }).onClose(() => {
     visible = false;
-    speech.cancel();
+    capture.cancel(capture.phase.value === "idle");
     written?.cancel();
   });
 }

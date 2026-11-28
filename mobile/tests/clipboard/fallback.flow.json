@@ -1,0 +1,11 @@
+{
+  "name": "Текст, Markdown и ссылка доступны для ручного копирования",
+  "steps": [
+    { "tap": "test-copy-text" },
+    { "tap": "copy-export", "expect": { "value": { "target": "manual-export-text", "equals": "# Проверка сметы\n\n**Монтаж** · 1 500 ₽" } } },
+    { "tap": "export-plain-view", "expect": { "value": { "target": "manual-export-text", "equals": "Проверка сметы\n\nМонтаж · 1 500 ₽" } } },
+    { "tap": "back" },
+    { "tap": "test-copy-link" },
+    { "tap": "copy-link", "expect": { "value": { "target": "manual-export-link", "equals": "https://example.com/share/clipboard-test" } } }
+  ]
+}

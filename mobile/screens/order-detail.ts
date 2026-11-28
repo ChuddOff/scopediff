@@ -1,5 +1,6 @@
 import type { ID, Order } from "../../shared/types";
 import { api, isConflict, isOutcomeUnknown } from "../api/client";
+import { observeOrder } from "../api/realtime";
 import { currentRound, formatDate, proposalStatus } from "../proposals/model";
 import { errorNotice, mutation, resource } from "../ui/async";
 import { actionMenu, arrow, card, cardStyle, emptyState, hint, menuAction, page, pageBody,
@@ -23,7 +24,9 @@ function about(order: Order) {
 
 export function orderDetail(id: ID, edit: (order: Order) => void, createChanges: (order: Order) => void, openChanges: () => void) {
   const details = resource(async () => {
-    const { order, proposals } = await api.getOrder(id);
+    const data = await api.getOrder(id);
+    observeOrder(data);
+    const { order, proposals } = data;
     const selected = currentRound(proposals);
     if (!selected) return { order, summary: null };
     const { proposal, versions } = await api.getProposal(selected.id);
@@ -87,5 +90,5 @@ export function orderDetail(id: ID, edit: (order: Order) => void, createChanges:
       if (state.status === "ready" && state.data.order.status === "active" && !state.data.summary) createChanges(state.data.order);
     }, assetIcon("lucide:plus")),
   });
-  return details.bind(screen.widgets(actions, deletion.modal), true);
+  return details.bind(screen.widgets(actions, deletion.modal), true, { orderId: id });
 }

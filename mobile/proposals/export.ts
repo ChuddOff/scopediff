@@ -7,21 +7,21 @@ export function proposalText(orderTitle: string, version: ProposalVersion, markd
     ? value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
       .replace(/[\\`*_{}\[\]()#+\-.!|~]/g, "\\$&")
     : value;
-  const lines = [markdown ? `# ${text(version.title)}` : version.title, `Заказ: ${text(orderTitle)}`,
-    `Версия ${version.version} · ${formatDate(version.createdAt)}`, ""];
+  const heading = "Смета на дополнительные работы";
+  const lines = [markdown ? `# ${heading}` : heading, `Заказ: ${text(orderTitle)}`, ""];
   version.items.forEach((item, index) => {
     const title = `${index + 1}. ${text(item.title)}`;
     lines.push(markdown ? `### ${title}` : title);
     if (item.description) lines.push(text(item.description));
-    lines.push(`Доплата: ${item.price === null ? "не определена" : formatMoney(item.price)}`, "");
+    lines.push(`Стоимость: ${item.price === null ? "уточняется" : formatMoney(item.price)}`, "");
   });
   const summary = priceSummary(version.items);
-  if (summary.total !== null) lines.push(`Итоговая доплата: ${formatMoney(summary.total)}`);
+  if (summary.total !== null) lines.push(`Итого к доплате: ${formatMoney(summary.total)}`);
   else {
-    if (summary.unknown < version.items.length) lines.push(`Известная доплата: ${formatMoney(summary.known)}`);
-    lines.push("Итоговая доплата пока не определена.");
+    if (summary.unknown < version.items.length) lines.push(`Работы с указанной стоимостью: ${formatMoney(summary.known)}`);
+    lines.push("Итого к доплате: уточняется");
   }
-  if (version.deadline) lines.push(`Новый срок: ${formatDate(version.deadline)}`);
+  if (version.deadline) lines.push(`Срок выполнения: ${formatDate(version.deadline)}`);
   if (version.conditions) lines.push("", markdown ? "## Дополнительные условия" : "Дополнительные условия", text(version.conditions));
   return lines.join("\n");
 }

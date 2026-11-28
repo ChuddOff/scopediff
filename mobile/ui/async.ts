@@ -1,4 +1,5 @@
 import { api, errorMessage } from "../api/client";
+import { watchProposals } from "../api/realtime";
 import { card, hint, secondaryButton } from "./components";
 import { colors, radius, space, type } from "./theme";
 
@@ -9,6 +10,7 @@ export function resource<T>(read: () => Promise<T>) {
   const loading = signal(false);
   let request = 0;
   let renderedData: string | undefined;
+  let liveRefreshQueued = false;
 
   async function load() {
     const expected = ++request;
@@ -25,7 +27,13 @@ export function resource<T>(read: () => Promise<T>) {
     } catch (error) {
       if (expected === request) state.value = { status: "error", message: errorMessage(error) };
     } finally {
-      if (expected === request) loading.value = false;
+      if (expected === request) {
+        loading.value = false;
+        if (liveRefreshQueued) {
+          liveRefreshQueued = false;
+          void load();
+        }
+      }
     }
   }
 
@@ -40,13 +48,21 @@ export function resource<T>(read: () => Promise<T>) {
     loading,
     load,
     refresh,
-    bind(screen: UIScreen, refreshOnResume = false) {
+    bind(screen: UIScreen, refreshOnResume = false, live?: { orderId?: string }) {
       const resume = () => { if (!loading.value) void load(); };
+      let unsubscribe: (() => void) | undefined;
       return screen.onOpen(() => {
         if (refreshOnResume) app.addEventListener("resume", resume);
+        if (live) unsubscribe = watchProposals(() => {
+          if (loading.value) liveRefreshQueued = true;
+          else void load();
+        }, live.orderId);
         void load();
       }).onClose(() => {
         if (refreshOnResume) app.removeEventListener("resume", resume);
+        unsubscribe?.();
+        unsubscribe = undefined;
+        liveRefreshQueued = false;
         request++;
         loading.value = false;
       });

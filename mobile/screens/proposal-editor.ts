@@ -1,5 +1,6 @@
 import type { ChangeCategory, ChangeItem, Order, Proposal, ProposalVersion } from "../../shared/types";
 import { api, isConflict, isOutcomeUnknown } from "../api/client";
+import { watchProposals } from "../api/realtime";
 import { categoryLabels, formatMoney, parsePrice, priceSummary } from "../proposals/model";
 import { errorNotice, mutation } from "../ui/async";
 import { card, dialog, hint, icon, page, pageBody, pageTitle, primaryButton, secondaryButton } from "../ui/components";
@@ -18,9 +19,13 @@ type ItemForm = {
 export function proposalEditor(order: Order, proposal: Proposal, version: ProposalVersion) {
   const save = mutation();
   const conflict = signal(false);
+  const newer = signal(false);
   const rows = signal<ItemForm[]>([]);
   const pickingCategory = signal<Signal<ChangeCategory> | null>(null);
   let rowNumber = 0;
+  let watching = false;
+  let watchingGeneration = 0;
+  let unsubscribe: (() => void) | undefined;
   const title = textInput("proposal-title", "Название документа", version.title, 160);
   const deadline = dateField("Новый срок", "proposal-deadline", "clear-proposal-deadline", version.deadline);
   const context = () => [`Заказ: ${order.title}`, order.agreements, `Документ: ${title.value}`].join("\n");
@@ -102,8 +107,10 @@ export function proposalEditor(order: Order, proposal: Proposal, version: Propos
     const items = rows.value.map((row) => row.read());
     const totals = priceSummary(items);
     if (!Number.isSafeInteger(totals.known)) return "Проверьте стоимость работ.";
-    if (totals.total !== null) return `Итоговая доплата · ${formatMoney(totals.total)}`;
-    return totals.unknown < items.length ? `Известная доплата · ${formatMoney(totals.known)}` : "Итоговая доплата не определена";
+    if (totals.total !== null) return `Итого к доплате: ${formatMoney(totals.total)}`;
+    return totals.unknown < items.length
+      ? `Работы с указанной стоимостью: ${formatMoney(totals.known)}\nИтого к доплате: уточняется`
+      : "Итого к доплате: уточняется";
   }
 
   function submit() {
@@ -118,6 +125,8 @@ export function proposalEditor(order: Order, proposal: Proposal, version: Propos
 
   return page("proposal-editor", pageBody(
     pageTitle("Редактировать правки"),
+    hint("Появилась новая версия. Ваши изменения сохранены в форме. Проверьте актуальную версию перед отправкой.")
+      .style({ display: () => newer.value ? "flex" : "none", color: colors.warningInk }),
     proposal.status !== "draft" ? hint("После сохранения появится новый черновик. Эта версия останется в истории.") : null,
     field("Название документа", title, true),
     UIColumn(() => rows.value.map((row) => row.node)).style({ gap: space.md }),
@@ -133,7 +142,26 @@ export function proposalEditor(order: Order, proposal: Proposal, version: Propos
       else submit();
     }),
     onBack: () => { if (!save.pending.value) Router.pop(); },
-  }).widgets(categories).onClose(() => {
+  }).widgets(categories).onOpen(() => {
+    const generation = ++watchingGeneration;
+    const inspect = async () => {
+      if (watching || newer.value) return;
+      watching = true;
+      try {
+        const detail = await api.getProposal(proposal.id);
+        if (watchingGeneration === generation && (detail.proposal.currentVersionId !== version.id ||
+          detail.proposal.status !== proposal.status)) newer.value = true;
+      } catch { /* The current draft stays editable while refresh is unavailable. */ }
+      finally { if (watchingGeneration === generation) watching = false; }
+    };
+    unsubscribe = watchProposals((update) => {
+      if (update.proposalId === proposal.id) { newer.value = true; return; }
+      if (!update.proposalId) void inspect();
+    }, order.id);
+  }).onClose(() => {
+    unsubscribe?.();
+    watchingGeneration++;
+    watching = false;
     conditions.cancel();
     for (const row of rows.value) row.cancel();
   });

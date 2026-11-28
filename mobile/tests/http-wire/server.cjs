@@ -50,7 +50,7 @@ http.createServer(async (req, res) => {
     }
     if (req.headers.authorization !== `Bearer ${fixtureToken}`) throw new Error('Invalid authorization');
     switch (route) {
-      case 'GET /api/v1/orders': return send(res, 200, imports >= 2 ? [{ ...order, openProposalStatus: proposal?.status ?? null }] : []);
+      case 'GET /api/v1/orders': return send(res, 200, imports >= 3 ? [{ ...order, openProposalStatus: proposal?.status ?? null }] : []);
       case 'GET /api/v1/services':
         await new Promise((resolve) => setTimeout(resolve, 400));
         return send(res, 200, [service]);
@@ -72,7 +72,11 @@ http.createServer(async (req, res) => {
           assert.deepEqual([...new Uint8Array(await file.arrayBuffer()).slice(0, 4)], [137, 80, 78, 71]);
         }
         imports++;
-        if (imports % 2 === 1) return send(res, 502, { error: { code: 'AI_FAILED', message: 'Тестовый сбой обработки AI.' } });
+        if (imports === 1) {
+          res.writeHead(413, { 'Content-Type': 'text/html' });
+          return res.end('<h1>Request Entity Too Large</h1>');
+        }
+        if (imports === 2) return send(res, 502, { error: { code: 'AI_FAILED', message: 'Тестовый сбой обработки AI.' } });
         return send(res, 201, { order, proposal: null, version: null });
       }
       case 'POST /api/v1/orders/wire-order/proposals': {

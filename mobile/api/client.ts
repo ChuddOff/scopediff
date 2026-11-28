@@ -7,6 +7,11 @@ export type OrderPatch = Partial<Pick<Order, "title" | "serviceId" | "agreements
 export type AiInput = { text?: string; files?: readonly File[] };
 export type OrderImportInput = AiInput & { serviceId?: ID };
 export type ReviseInput = AiInput & { expectedVersionId: ID };
+export type TranscriptionKind = "service_import" | "order_import" | "proposal_create" | "proposal_revise" |
+  "service" | "order" | "change_item" | "conditions" | "comment";
+export type TranscriptionContext = { kind: TranscriptionKind; title: string; context: string; currentText: string };
+export type TranscriptionInput = TranscriptionContext & { audio: File };
+export type ProposalSocket = { socket: Pick<WebSocket, "addEventListener" | "close">; authenticate: () => void };
 
 export interface ApiClient {
   readonly demo: boolean;
@@ -19,6 +24,8 @@ export interface ApiClient {
   deleteService(id: ID): Promise<void>;
   importServices(input: AiInput): Promise<Service[]>;
   enhanceDescription(input: EnhanceDescriptionInput): Promise<EnhanceDescriptionResult>;
+  transcribe(input: TranscriptionInput): Promise<{ text: string }>;
+  openProposalSocket?(): Promise<ProposalSocket>;
   listOrders(): Promise<OrderSummary[]>;
   getOrder(id: ID): Promise<OrderDetail>;
   createOrder(input: OrderInput): Promise<Order>;

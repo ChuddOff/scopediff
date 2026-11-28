@@ -38,6 +38,7 @@
     { "tap": "method-screenshots", "expect": { "screen": "import-service-screenshots" } },
     { "tap": "pick-screenshots", "pick": { "name": "услуги.txt", "text": "Описание услуг" } },
     { "tap": "submit-ai", "expect": { "text": "Выберите изображения в формате PNG, JPEG или WebP." } },
+    { "tap": "remove-screenshot-1" },
     { "tap": "pick-screenshots", "pick": { "name": "услуги.png", "width": 400, "height": 300 } },
     { "tap": "submit-ai", "expect": { "text": "Дизайн рассылки", "node": "import-services" } },
     { "tap": "tab-orders", "expect": { "text": "4 в работе" } },

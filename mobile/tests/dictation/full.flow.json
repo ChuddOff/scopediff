@@ -1,0 +1,14 @@
+{
+  "name": "Запись переживает паузу, автоматически отправляется на 02:00 и доступна для повтора",
+  "steps": [
+    { "tap": "voice-test", "expect": { "screen": "import-service-voice", "notNode": "submit-ai" } },
+    { "tap": "dictate", "expect": { "text": "Идёт запись" } },
+    { "clock": "+84s" },
+    { "expect": { "text": "01:24", "node": "cancel-audio" } },
+    { "expect": { "text": "Максимум 02:00" } },
+    { "clock": "+36s" },
+    { "expect": { "text": "Тестовая ошибка сети при отправке аудио.", "node": "retry-audio" } },
+    { "expect": { "text": "recording.webm · audio/webm · 4000 байт", "node": "share-recorded-audio" } },
+    { "tap": "retry-audio", "expect": { "screen": "dictation-test", "text": "Adobe Premiere Pro, 1500 рублей." } }
+  ]
+}

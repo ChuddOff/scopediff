@@ -1,4 +1,5 @@
 import { colors, radius, space, type } from "./theme";
+import { liveNotice, openLiveNotice } from "../api/realtime";
 import { bindKeyboardScroll } from "./form-focus";
 
 const contentWidth = 520;
@@ -94,6 +95,17 @@ export function arrow() {
 
 export function hint(text: string | (() => string)) {
   return UIText(text).style({ ...type.body, color: colors.textMuted });
+}
+
+export function progressBar(fraction: () => number) {
+  return UIRow(UIBox().style({
+    height: 4, borderRadius: 2,
+    width: () => `${Math.min(100, Math.max(0, fraction() * 100))}%`,
+    backgroundColor: () => fraction() > 1 ? colors.danger : colors.accent,
+  })).style({
+    width: "100%", height: 4, borderRadius: 2, backgroundColor: colors.aiStrong, overflow: "hidden",
+    justifyContent: "flex-start", alignItems: "center",
+  });
 }
 
 export function aiNote(title: string, description: string) {
@@ -224,7 +236,21 @@ export function page(name: string, body: UIScrollable, options: {
     display: () => options.actionVisible?.() === false ? "none" : "flex",
   });
 
-  const screen = UIScreen(header(options.onBack), body, footer)
+  const notification = UIColumn(
+    UIRow(
+      UIButton(
+        icon(assetIcon("lucide:bell"), colors.accentInk, 18),
+        UIColumn(
+          UIText(() => liveNotice.value?.title ?? "").style({ ...type.label, color: colors.accentInk }),
+          UIText(() => liveNotice.value?.detail ?? "").style({ ...type.small, color: colors.textMuted, lineClamp: 2 }),
+        ).style({ flex: 1, minWidth: 0 }),
+      ).style({ flex: 1, minWidth: 0, gap: space.sm, padding: space.sm, minHeight: 44 })
+        .named("open-live-order").onClick(openLiveNotice),
+      UIButton(icon(assetIcon("lucide:x"), colors.textMuted, 16)).style({ width: 40, height: 44 })
+        .named("dismiss-live-notice").onClick(() => { liveNotice.value = null; }),
+    ).style({ ...cardStyle, alignItems: "center", backgroundColor: colors.ai, borderColor: colors.aiStrong }),
+  ).style({ paddingHorizontal: "comfort-x", paddingTop: space.sm, flexShrink: 0, display: () => liveNotice.value ? "flex" : "none" });
+  const screen = UIScreen(header(options.onBack), notification, body, footer)
     .style({ backgroundColor: colors.bg })
     .named(name);
   bindKeyboardScroll(screen, body);

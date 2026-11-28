@@ -54,9 +54,9 @@ export function proposalDocument(version: ProposalVersion) {
       version.items.flatMap((item, index) => index ? [line(), documentItem(item, index)] : [documentItem(item, index)]),
     ).style({ gap: space.md }),
     UIColumn(
-      UIText(totals.total === null ? "Итоговая доплата не определена" : "Итоговая доплата").style(type.card),
+      UIText(totals.total === null ? "Итого к доплате: уточняется" : "Итого к доплате").style(type.card),
       totals.total !== null ? UIText(formatMoney(totals.total)).style({ fontSize: 24, lineHeight: 30, fontWeight: 700, color: colors.accentInk }) : null,
-      totals.total === null && totals.unknown < version.items.length ? hint(`Известная доплата · ${formatMoney(totals.known)}`) : null,
+      totals.total === null && totals.unknown < version.items.length ? hint(`Работы с указанной стоимостью: ${formatMoney(totals.known)}`) : null,
     ).style({ padding: space.md, borderRadius: radius.control, backgroundColor: colors.ai, gap: space.xs }).named("proposal-total"),
     version.deadline ? UIColumn(UIText("Новый срок").style(type.label), hint(formatDate(version.deadline))).style({ gap: space.xs }) : null,
     version.conditions ? UIColumn(UIText("Дополнительные условия").style(type.label), hint(version.conditions)).style({ gap: space.xs }) : null,
