@@ -216,8 +216,9 @@ export function pageBody(...children: UINodeChild[]) {
 }
 
 export function page(name: string, body: UIScrollable, options: {
-  action?: UIButton;
+  action?: UIButton | UIColumn;
   actionVisible?: () => boolean;
+  noticeVisible?: () => boolean;
   feedback?: UIText;
   onBack?: () => void;
 } = {}) {
@@ -249,7 +250,8 @@ export function page(name: string, body: UIScrollable, options: {
       UIButton(icon(assetIcon("lucide:x"), colors.textMuted, 16)).style({ width: 40, height: 44 })
         .named("dismiss-live-notice").onClick(() => { liveNotice.value = null; }),
     ).style({ ...cardStyle, alignItems: "center", backgroundColor: colors.ai, borderColor: colors.aiStrong }),
-  ).style({ paddingHorizontal: "comfort-x", paddingTop: space.sm, flexShrink: 0, display: () => liveNotice.value ? "flex" : "none" });
+  ).style({ paddingHorizontal: "comfort-x", paddingTop: space.sm, flexShrink: 0,
+    display: () => liveNotice.value && options.noticeVisible?.() !== false ? "flex" : "none" });
   const screen = UIScreen(header(options.onBack), notification, body, footer)
     .style({ backgroundColor: colors.bg })
     .named(name);

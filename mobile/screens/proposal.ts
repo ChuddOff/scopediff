@@ -1,12 +1,13 @@
 import type { ID, Order, Proposal, ProposalVersion, ShareFormat } from "../../shared/types";
 import { api, isConflict, isOutcomeUnknown } from "../api/client";
-import { acknowledgeProposal, observeOrder } from "../api/realtime";
+import { acknowledgeProposal, liveNotice, observeOrder } from "../api/realtime";
+import { comparisonBase } from "../proposals/diff";
 import { prepareExport } from "../proposals/export";
 import { currentRound, isOpen } from "../proposals/model";
 import { errorNotice, mutation, resource } from "../ui/async";
-import { actionMenu, aiAction, card, cardStyle, dialog, hint, icon, menuAction, page, pageBody, pageTitle,
+import { actionMenu, aiAction, cardStyle, dialog, hint, icon, menuAction, page, pageBody, pageTitle,
   primaryButton, secondaryButton } from "../ui/components";
-import { proposalDocument, statusStamp } from "../ui/proposal-document";
+import { comparisonDocument, proposalDocument, statusStamp } from "../ui/proposal-document";
 import { colors, radius, space, type } from "../ui/theme";
 import type { AiMode } from "./ai-input";
 import { proposalEditor } from "./proposal-editor";
@@ -33,13 +34,15 @@ export function proposalScreen(orderId: ID, historical: { proposalId: ID; versio
     if (!id) throw { error: { code: "NOT_FOUND", message: "Правки не найдены." } };
     const detail = await api.getProposal(id);
     const targetId = historical?.versionId ?? detail.proposal.currentVersionId;
-    const index = detail.versions.findIndex((entry) => entry.id === targetId);
-    if (index === -1) throw { error: { code: "NOT_FOUND", message: "Версия правок не найдена." } };
-    return { proposal: detail.proposal, order, version: detail.versions[index], previous: detail.versions[index - 1] };
+    const version = detail.versions.find((entry) => entry.id === targetId);
+    if (!version) throw { error: { code: "NOT_FOUND", message: "Версия правок не найдена." } };
+    const previous = comparisonBase(detail.proposal, version, detail.versions, historyOnly);
+    return { proposal: detail.proposal, order, version, previous };
   });
   const action = mutation();
   const confirm = signal<{ kind: Confirm; proposalId: ID; versionId: ID } | null>(null);
   const confirmationStale = signal(false);
+  const changesOnlyFor = signal<ID | null>(null);
 
   function current() {
     const state = document.state.value;
@@ -47,8 +50,6 @@ export function proposalScreen(orderId: ID, historical: { proposalId: ID; versio
   }
 
   function reloadAfterFailure(error: unknown) { if (isConflict(error) || isOutcomeUnknown(error)) void document.load(); }
-
-  function dismiss(modal: UIModal) { if (!action.pending.value) modal.hide(); }
 
   function exportFormat(format: ShareFormat) {
     const data = current();
@@ -61,23 +62,13 @@ export function proposalScreen(orderId: ID, historical: { proposalId: ID; versio
     }, reloadAfterFailure);
   }
 
-  const exports = dialog(
-    UIText("Поделиться правками").style(type.card),
+  const exports = actionMenu("Поделиться правками", "close-share", UIColumn(
     errorNotice(action.error),
-    UIColumn(() => {
-      const proposal = current()?.proposal;
-      if (api.demo || !proposal || (!proposal.shareUrl && proposal.status !== "draft" && proposal.status !== "pending")) {
-        return [];
-      }
-      return [
-        secondaryButton("Интерактивная ссылка", "share-interactive-link", () => exportFormat("link")),
-        hint("Ответить сможет любой, у кого есть ссылка."),
-      ];
-    }),
-    api.temporaryPdfUrl ? secondaryButton("PDF", "share-pdf", () => exportFormat("pdf")) : null,
-    secondaryButton(() => action.pending.value ? "Готовим документ…" : "Текст и Markdown", "share-markdown", () => exportFormat("markdown")),
-    secondaryButton("Закрыть", "close-share", () => dismiss(exports)),
-  ).onDismiss(() => dismiss(exports));
+    menuAction("PDF-документ", "share-pdf", assetIcon("lucide:file-text"), () => exportFormat("pdf")),
+    menuAction("Текст и Markdown", "share-markdown", assetIcon("lucide:align-left"), () => exportFormat("markdown")),
+    menuAction("Интерактивная ссылка", "share-interactive-link", assetIcon("lucide:link"), () => exportFormat("link")),
+    hint("Готовим документ…").style({ display: () => action.pending.value ? "flex" : "none" }),
+  ).style({ gap: space.sm }), () => !action.pending.value);
 
   function askConfirmation(kind: Confirm) {
     const data = current();
@@ -172,10 +163,26 @@ export function proposalScreen(orderId: ID, historical: { proposalId: ID; versio
     }).named(name).onClick(onClick);
   }
 
-  const body = document.view(({ order, proposal, version }) => {
+  function diffTab(versionId: ID, onlyChanges: boolean) {
+    return UIButton(UIText(onlyChanges ? "Только изменения" : "Все правки").style({ ...type.label, textAlign: "center" }))
+      .style({ flex: 1, minWidth: 0, minHeight: 40, paddingHorizontal: space.xs, borderRadius: radius.control,
+        $selected: { backgroundColor: colors.surface, boxShadow: "0 1px 3px rgba(17,24,39,.09)" } })
+      .class({ selected: () => (changesOnlyFor.value === versionId) === onlyChanges })
+      .named(onlyChanges ? "diff-only" : "diff-all").onClick(() => { changesOnlyFor.value = onlyChanges ? versionId : null; });
+  }
+
+  function showShare() {
+    if (action.pending.value) return;
+    action.error.value = "";
+    exports.show();
+  }
+
+  const body = document.view(({ order, proposal, version, previous }) => {
     const countered = !historyOnly && proposal.status === "countered";
     const editable = !historyOnly && order.status === "active" && isOpen(proposal.status);
     const edit = () => { if (!action.pending.value) Router.push(proposalEditor(order, proposal, version)); };
+    const voiceEdit = () => aiAction("Изменить голосом", "Расскажите, что добавить, изменить или убрать", "revise-by-voice",
+      assetIcon("lucide:mic"), () => { if (!action.pending.value) change(order, proposal, "voice", version); });
     return [
       UIRow(
         pageTitle("Правки").style({ flex: 1, minWidth: 0 }),
@@ -183,13 +190,14 @@ export function proposalScreen(orderId: ID, historical: { proposalId: ID; versio
         !historyOnly ? iconButton("proposal-menu", assetIcon("lucide:ellipsis"), () => { if (!action.pending.value) actions.show(); }) : null,
       ).style({ alignItems: "center", gap: space.sm }),
       hint(order.title),
+      countered && previous ? UIRow(diffTab(version.id, false), diffTab(version.id, true))
+        .style({ padding: space.xs, gap: space.xs, borderRadius: radius.card, backgroundColor: colors.control }) : null,
       UIRow(
         version.id === proposal.currentVersionId ? statusStamp(proposal.status) : null,
         hint(`Версия ${version.version}${historyOnly ? " · только просмотр" : ""}`),
       ).style({ gap: space.sm, alignItems: "center", flexWrap: "wrap" }),
       !historyOnly ? errorNotice(action.error).style({ display: () => action.error.value && !confirm.value ? "flex" : "none" }) : null,
-      editable ? aiAction("Изменить голосом", "Расскажите, что добавить, изменить или убрать", "revise-by-voice",
-        assetIcon("lucide:mic"), () => { if (!action.pending.value) change(order, proposal, "voice", version); }) : null,
+      editable && !countered ? voiceEdit() : null,
       !historyOnly && !editable && order.status === "active" ? secondaryButton("Дополнить правки", "next-round", () => {
         if (!action.pending.value) change(order);
       }) : null,
@@ -199,21 +207,23 @@ export function proposalScreen(orderId: ID, historical: { proposalId: ID; versio
       ) : null,
       editable && proposal.status === "pending"
         ? secondaryButton("Зафиксировать согласование", "approve-proposal", () => askConfirmation("approve")) : null,
-      countered ? card(
-        UIText("Встречные условия заказчика").style(type.card),
-        secondaryButton("Принять изменения", "accept-counter", () => askConfirmation("approve")),
-        secondaryButton("Предложить свои условия", "edit-counter", edit),
-      ).style({ backgroundColor: colors.warningSurface, gap: space.sm }) : null,
-      proposalDocument(version),
+      countered && previous ? UIColumn(() => [comparisonDocument(previous, version, changesOnlyFor.value === version.id)]) : proposalDocument(version),
+      countered && editable ? UIColumn(
+        primaryButton("Принять изменения", "accept-counter", () => askConfirmation("approve")),
+        secondaryButton("Предложить свои изменения", "edit-counter", edit),
+        voiceEdit(),
+      ).style({ gap: space.sm }) : null,
+      historyOnly && previous ? secondaryButton(`Сравнить с версией ${previous.version}`, "compare-historical-version",
+        () => Router.push(comparisonScreen(previous, version))) : null,
     ];
   }, space.md);
 
   return document.bind(page(historyOnly ? "proposal-version" : "proposal", pageBody(body), {
     onBack: () => { if (!action.pending.value) Router.pop(); },
     actionVisible: () => current() !== null,
-    action: historyOnly ? undefined : primaryButton("Поделиться", "share-proposal", () => {
-      action.error.value = "";
-      exports.show();
-    }, assetIcon("lucide:share-2")),
+    noticeVisible: () => historyOnly || liveNotice.value?.orderId !== orderId || liveNotice.value.type !== "proposal.countered",
+    action: historyOnly ? undefined : UIColumn(() => [current()?.proposal.status === "countered"
+      ? secondaryButton("Поделиться", "share-proposal", showShare)
+      : primaryButton("Поделиться", "share-proposal", showShare, assetIcon("lucide:share-2"))]),
   }).widgets(exports, actions, confirmation), true, { orderId });
 }

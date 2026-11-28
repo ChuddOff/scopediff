@@ -29,6 +29,10 @@ export function formatMoney(value: number) {
   return `${String(value).replace(/\B(?=(\d{3})+(?!\d))/g, "\u202f")} ₽`;
 }
 
+export function formatPrice(value: number | null) {
+  return value === null ? "Уточняется" : value === 0 ? "Без доплаты" : formatMoney(value);
+}
+
 export function priceSummary(items: ReadonlyArray<Pick<ChangeItem, "price">>) {
   let known = 0;
   let unknown = 0;

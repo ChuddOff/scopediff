@@ -28,7 +28,7 @@
     { "tap": "proposal-menu", "expect": { "notNode": "demo-counter" } },
     { "tap": "close-proposal-menu" },
     { "clock": "+5s" },
-    { "expect": { "text": "Встречные условия заказчика" } },
+    { "expect": { "text": "Согласовать по электронной почте", "node": "diff-all" } },
     { "expect": { "text": "Версия 2" } },
     { "tap": "proposal-menu" },
     { "tap": "proposal-revise" },

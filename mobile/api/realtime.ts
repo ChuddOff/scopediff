@@ -3,7 +3,7 @@ import type { ApiClient, ProposalSocket } from "./client";
 
 type Update = { orderId?: ID; proposalId?: ID; versionId?: ID };
 type Listener = (update: Update) => void;
-type Notice = { orderId: ID; title: string; detail: string };
+type Notice = { orderId: ID; type: ProposalEvent["type"]; title: string; detail: string };
 const listeners = new Set<{ orderId?: ID; refresh: Listener }>();
 const mentionedVersions = new Set<string>();
 const orderNames = new Map<ID, string>();
@@ -134,6 +134,7 @@ function announce(event: Pick<ProposalEvent, "type" | "orderId" | "proposalId" |
   const countered = event.type === "proposal.countered";
   liveNotice.value = {
     orderId: event.orderId,
+    type: event.type,
     title: countered ? "Заказчик предложил изменения" : socketEvent ? "Заказчик согласовал правки" : "Правки согласованы",
     detail: name ? `Заказ «${name}»` : "Открыть заказ",
   };

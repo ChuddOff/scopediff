@@ -1,3 +1,4 @@
+import { proposalExportTitle } from "../proposals/export";
 import { card, hint, page, pageBody, pageTitle, primaryButton, secondaryButton } from "../ui/components";
 import { field, textArea } from "../ui/fields";
 import { colors, space, type } from "../ui/theme";
@@ -37,7 +38,7 @@ export function textExport(markdown: string, plain: string) {
   const format = signal<"markdown" | "plain">("markdown");
   const content = () => format.value === "markdown" ? markdown : plain;
   const document = copyControl("manual-export-text", content, "Текст скопирован");
-  const email = `mailto:?subject=${encodeURIComponent("Смета на дополнительные работы")}&body=${encodeURIComponent(plain)}`;
+  const email = `mailto:?subject=${encodeURIComponent(proposalExportTitle)}&body=${encodeURIComponent(plain)}`;
   return page("proposal-export", pageBody(
     pageTitle("Текст для отправки"),
     UIRow(
@@ -62,7 +63,7 @@ export function textExport(markdown: string, plain: string) {
 export function urlExport(url: string, pdf: boolean, afterBack: () => void) {
   const link = copyControl("manual-export-link", () => url, "Ссылка скопирована");
   return page("proposal-link", pageBody(
-    pageTitle(pdf ? "PDF" : "Интерактивная ссылка"),
+    pageTitle(pdf ? "PDF-документ" : "Интерактивная ссылка"),
     hint(pdf ? "Документ откроется в браузере. Там его можно скачать или переслать." : "Передайте ссылку заказчику, чтобы он мог согласовать условия или предложить изменения."),
     secondaryButton("Скопировать ссылку", "copy-link", () => { void link.copy(); }),
     link.node,

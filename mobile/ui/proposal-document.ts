@@ -1,5 +1,6 @@
 import type { ChangeItem, ProposalStatus, ProposalVersion } from "../../shared/types";
-import { categoryLabels, formatDate, formatMoney, priceSummary, proposalStatus } from "../proposals/model";
+import { compareVersions } from "../proposals/diff";
+import { categoryLabels, formatDate, formatMoney, formatPrice, priceSummary, proposalStatus } from "../proposals/model";
 import { card, hint, icon, wordmark } from "./components";
 import { colors, radius, space, type } from "./theme";
 
@@ -27,7 +28,7 @@ function documentItem(item: ChangeItem, index: number) {
   return UIColumn(
     UIText(`${index + 1}. ${item.title}`).style(type.card),
     item.description && item.description !== item.title ? hint(item.description) : null,
-    UIRow(categoryStamp(item.category), UIText(item.price === null ? "Цена не определена" : formatMoney(item.price))
+    UIRow(categoryStamp(item.category), UIText(formatPrice(item.price))
       .style({ ...type.label, color: item.price === null ? colors.textMuted : colors.text }))
       .style({ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: space.sm }),
     item.reason ? UIButton(
@@ -42,6 +43,93 @@ function documentItem(item: ChangeItem, index: number) {
 
 function line() { return UIBox().style({ height: 1, backgroundColor: colors.border }); }
 
+const diffStyle = {
+  added: { label: "Добавлено", ink: "#15803D", surface: "#F0FDF4", border: "#BBF7D0" },
+  changed: { label: "Изменено", ink: "#B45309" },
+  removed: { label: "Удалено", ink: "#DC2626", surface: "#FEF2F2", border: "#FECACA" },
+};
+
+function diffBadge(kind: keyof typeof diffStyle) {
+  const { label, ink } = diffStyle[kind];
+  const glyph = kind === "added" ? assetIcon("lucide:plus") : kind === "removed" ? assetIcon("lucide:minus") : assetIcon("lucide:pencil");
+  return UIRow(icon(glyph, ink, 14), UIText(label).style({ ...type.label, color: ink }))
+    .style({ gap: space.xs, alignItems: "center" });
+}
+
+function beforeAfter(label: string, before: string, after: string) {
+  return UIColumn(
+    UIText(label).style(type.label),
+    UIColumn(UIText("Было").style({ ...type.label, color: colors.danger }), UIText(before || "Не указано").style(type.body))
+      .style({ backgroundColor: diffStyle.removed.surface, borderRadius: radius.control, padding: space.md, gap: space.xs }),
+    UIColumn(UIText("Стало").style({ ...type.label, color: diffStyle.added.ink }), UIText(after || "Не указано").style(type.body))
+      .style({ backgroundColor: diffStyle.added.surface, borderRadius: radius.control, padding: space.md, gap: space.xs }),
+  ).style({ gap: space.xs });
+}
+
+function amountChange(before: string, after: string, total = false) {
+  return UIRow(
+    UIText(before).style({ ...type.label, color: colors.danger, textDecoration: "line-through" }),
+    UIText("→").style({ ...type.label, color: colors.textMuted }),
+    UIText(after).style({ ...(total ? type.card : type.label), color: diffStyle.added.ink }),
+  ).style({ alignItems: "center", gap: space.sm, flexWrap: "wrap" });
+}
+
+export function comparisonDocument(before: ProposalVersion, after: ProposalVersion, onlyChanges: boolean) {
+  const diff = compareVersions(before, after);
+  const changed = new Map(diff.changed.map((entry) => [entry.after.id, entry]));
+  const added = new Set(diff.added.map((item) => item.id));
+  const oldTotal = priceSummary(before.items);
+  const newTotal = priceSummary(after.items);
+  const totalChanged = oldTotal.total !== newTotal.total;
+  const knownBefore = oldTotal.total === null && oldTotal.unknown < before.items.length ? oldTotal.known : null;
+  const knownAfter = newTotal.total === null && newTotal.unknown < after.items.length ? newTotal.known : null;
+  const knownChanged = oldTotal.total === null && newTotal.total === null && knownBefore !== knownAfter;
+  const hasChanges = added.size || changed.size || diff.removed.length || diff.title || diff.deadline || diff.conditions || diff.comment;
+  const dateLabel = (value: string | null) => value ? formatDate(value) : "";
+  const condition = (label: string, oldValue: string, newValue: string, wasChanged: boolean) =>
+    wasChanged ? card(beforeAfter(label, oldValue, newValue)) : !onlyChanges && newValue ? card(UIText(label).style(type.label), hint(newValue)) : null;
+
+  return UIColumn(
+    !onlyChanges && !diff.title ? UIText(after.title).style(type.card) : null,
+    !hasChanges ? hint("Содержание версий совпадает.").named("no-proposal-changes") : null,
+    after.items.map((item, index) => {
+      if (added.has(item.id)) return card(
+        diffBadge("added"), UIText(item.title).style(type.card), item.description ? hint(item.description) : null,
+        UIText(formatPrice(item.price)).style(type.label),
+      ).style({ gap: space.sm, backgroundColor: diffStyle.added.surface, borderColor: diffStyle.added.border }).named("diff-added-item");
+      const edit = changed.get(item.id);
+      if (edit) return card(
+        diffBadge("changed"),
+        edit.fields.title ? beforeAfter("Название", edit.before.title, item.title) : UIText(item.title).style(type.card),
+        edit.fields.description ? beforeAfter("Описание", edit.before.description, item.description) : null,
+        edit.fields.price ? UIColumn(UIText("Доплата").style(type.label), amountChange(formatPrice(edit.before.price), formatPrice(item.price)))
+          .style({ gap: space.xs }) : null,
+        edit.fields.category ? beforeAfter("Категория", categoryLabels[edit.before.category], categoryLabels[item.category]) : null,
+      ).style({ gap: space.md }).named("diff-changed-item");
+      return onlyChanges ? null : card(documentItem(item, index)).named("diff-unchanged-item");
+    }),
+    diff.removed.map((item) => card(
+      diffBadge("removed"),
+      UIText(item.title).style({ ...type.card, color: colors.danger, textDecoration: "line-through" }),
+      item.description ? hint(item.description) : null,
+      UIText(formatPrice(item.price)).style({ ...type.label, color: colors.danger, textDecoration: "line-through" }),
+    ).style({ gap: space.sm, backgroundColor: diffStyle.removed.surface, borderColor: diffStyle.removed.border }).named("diff-removed-item")),
+    UIColumn(
+      UIText("Итого к доплате").style(type.card),
+      totalChanged ? amountChange(formatPrice(oldTotal.total), formatPrice(newTotal.total), true)
+        : UIText(formatPrice(newTotal.total)).style({ ...type.card, color: colors.accentInk }),
+      knownChanged ? UIColumn(hint("Работы с указанной стоимостью"),
+        amountChange(knownBefore === null ? "Не указано" : formatMoney(knownBefore), knownAfter === null ? "Не указано" : formatMoney(knownAfter)))
+        .style({ gap: space.xs })
+        : knownAfter !== null ? hint(`Работы с указанной стоимостью: ${formatMoney(knownAfter)}`) : null,
+    ).style({ padding: space.lg, borderRadius: radius.control, backgroundColor: colors.ai, gap: space.xs }).named("proposal-total"),
+    diff.title ? condition("Название предложения", before.title, after.title, true) : null,
+    condition("Срок выполнения", dateLabel(before.deadline), dateLabel(after.deadline), diff.deadline),
+    condition("Дополнительные условия", before.conditions, after.conditions, diff.conditions),
+    condition(after.author === "client" ? "Комментарий заказчика" : "Комментарий", before.comment ?? "", after.comment ?? "", diff.comment),
+  ).style({ gap: space.sm }).named("proposal-comparison");
+}
+
 export function proposalDocument(version: ProposalVersion) {
   const totals = priceSummary(version.items);
   return card(
@@ -55,7 +143,7 @@ export function proposalDocument(version: ProposalVersion) {
     ).style({ gap: space.md }),
     UIColumn(
       UIText(totals.total === null ? "Итого к доплате: уточняется" : "Итого к доплате").style(type.card),
-      totals.total !== null ? UIText(formatMoney(totals.total)).style({ fontSize: 24, lineHeight: 30, fontWeight: 700, color: colors.accentInk }) : null,
+      totals.total !== null ? UIText(formatPrice(totals.total)).style({ fontSize: 24, lineHeight: 30, fontWeight: 700, color: colors.accentInk }) : null,
       totals.total === null && totals.unknown < version.items.length ? hint(`Работы с указанной стоимостью: ${formatMoney(totals.known)}`) : null,
     ).style({ padding: space.md, borderRadius: radius.control, backgroundColor: colors.ai, gap: space.xs }).named("proposal-total"),
     version.deadline ? UIColumn(UIText("Новый срок").style(type.label), hint(formatDate(version.deadline))).style({ gap: space.xs }) : null,

@@ -1,22 +1,24 @@
 import type { Order, Proposal, ProposalVersion, ShareFormat } from "../../shared/types";
 import { api } from "../api/client";
-import { formatDate, formatMoney, priceSummary } from "./model";
+import { formatDate, formatMoney, formatPrice, priceSummary } from "./model";
+
+export const proposalExportTitle = "Предложение по правкам";
 
 export function proposalText(orderTitle: string, version: ProposalVersion, markdown: boolean) {
   const text = (value: string) => markdown
     ? value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
       .replace(/[\\`*_{}\[\]()#+\-.!|~]/g, "\\$&")
     : value;
-  const heading = "Смета на дополнительные работы";
+  const heading = proposalExportTitle;
   const lines = [markdown ? `# ${heading}` : heading, `Заказ: ${text(orderTitle)}`, ""];
   version.items.forEach((item, index) => {
     const title = `${index + 1}. ${text(item.title)}`;
     lines.push(markdown ? `### ${title}` : title);
     if (item.description) lines.push(text(item.description));
-    lines.push(`Стоимость: ${item.price === null ? "уточняется" : formatMoney(item.price)}`, "");
+    lines.push(`Стоимость: ${formatPrice(item.price)}`, "");
   });
   const summary = priceSummary(version.items);
-  if (summary.total !== null) lines.push(`Итого к доплате: ${formatMoney(summary.total)}`);
+  if (summary.total !== null) lines.push(`Итого к доплате: ${formatPrice(summary.total)}`);
   else {
     if (summary.unknown < version.items.length) lines.push(`Работы с указанной стоимостью: ${formatMoney(summary.known)}`);
     lines.push("Итого к доплате: уточняется");
@@ -33,6 +35,9 @@ export async function prepareExport(order: Order, proposal: Proposal, version: P
     if (api.demo) throw exportError("Интерактивная ссылка появится после подключения сервера.");
     if (proposal.shareUrl && (proposal.status === "countered" || proposal.status === "approved" || proposal.status === "rejected")) {
       return { kind: "url" as const, url: browserUrl(proposal.shareUrl) };
+    }
+    if (proposal.status !== "draft" && proposal.status !== "pending") {
+      throw exportError("Для этой версии интерактивная ссылка не была создана. Доступен PDF или текст.");
     }
     const published = await api.publishProposal(proposal.id, preparation);
     return { kind: "url" as const, url: browserUrl(published.proposal.shareUrl) };

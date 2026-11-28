@@ -4,7 +4,7 @@ import { field, textArea } from "../ui/fields";
 
 Router.init(page("clipboard-check", pageBody(
   secondaryButton("Текст и Markdown", "test-copy-text", () => {
-    Router.push(textExport("# Проверка сметы\n\n**Монтаж** · 1 500 ₽", "Проверка сметы\n\nМонтаж · 1 500 ₽"));
+    Router.push(textExport("# Предложение по правкам\n\n**Монтаж** · 1 500 ₽", "Предложение по правкам\n\nМонтаж · 1 500 ₽"));
   }),
   secondaryButton("Интерактивная ссылка", "test-copy-link", () => {
     Router.push(urlExport("https://example.com/share/clipboard-test", false, () => {}));
