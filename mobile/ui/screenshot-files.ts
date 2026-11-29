@@ -22,7 +22,7 @@ export function screenshotOptimizer() {
   const tried = new WeakMap<File, File>();
   return async (files: readonly File[], fields: Record<string, string>) => {
     const fits = (list: readonly File[]) => list.every((file) => file.size <= maxScreenshotBytes) && fitsMultipart(list, fields);
-    if (fits(files)) return files;
+    if (device.platform === "web" || fits(files)) return files;
     const chosen = [...files];
     const largestFirst = files.map((file, slot) => ({ file, slot })).sort((a, b) => b.file.size - a.file.size);
     for (const { file, slot } of largestFirst) {

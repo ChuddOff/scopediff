@@ -106,7 +106,12 @@ async function readDimensions(file: File): Promise<ImageDimensions> {
   }
 }
 
-export async function validateScreenshotResolution(files: readonly File[], inspect = readDimensions) {
+export async function validateScreenshotResolution(
+  files: readonly File[],
+  inspect = device.platform === "web" ? undefined : readDimensions,
+) {
+  // The Web Player's Canvas only decodes SVG. Amvera validates the original raster file.
+  if (!inspect) return;
   for (const file of files) {
     let size: ImageDimensions;
     try {
