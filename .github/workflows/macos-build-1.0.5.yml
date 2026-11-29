@@ -1,0 +1,137 @@
+name: ScopeDiff macOS 1.0.5
+on:
+  push:
+    branches: ['ci/macos-1.0.5']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            label: macOS Apple Silicon
+            sha_prefix: c8f9be9e63
+            sha_suffix: 4ef761
+          - runner: macos-15-intel
+            arch: x64
+            label: macOS Intel
+            sha_prefix: 1bd6125fba
+            sha_suffix: 771806
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      ARCH: ${{ matrix.arch }}
+      HOST_LABEL: ${{ matrix.label }}
+      SHA_PREFIX: ${{ matrix.sha_prefix }}
+      SHA_SUFFIX: ${{ matrix.sha_suffix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 51414ebf72fa42cfd80ebaa89da934c21c74ec2c
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned CLI
+        run: |
+          npm install -g lecodes-cli@2.14.9
+          lecodes --version
+          uname -m
+          sw_vers
+      - name: Download official LeCodes Desktop 2.2.8
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lecodes-download"
+          cd "$RUNNER_TEMP/lecodes-download"
+          npm install --no-save playwright
+          cat > download.cjs <<'JS'
+          const { chromium } = require('playwright');
+          (async () => {
+            const browser = await chromium.launch({channel: 'chrome', headless: true});
+            try {
+              const page = await browser.newPage({acceptDownloads: true});
+              await page.goto('https://le.codes/ru/releases/', {waitUntil: 'domcontentloaded', timeout: 60000});
+              const label = page.getByText(process.env.HOST_LABEL, {exact:true}).first();
+              await label.waitFor({timeout: 30000});
+              const candidate = await label.evaluate(el => {
+                for (let p = el; p && p !== document.body; p = p.parentElement) {
+                  const nodes = [...p.querySelectorAll('a,button')].filter(a => /скачать|download/i.test(a.innerText || a.getAttribute('aria-label') || ''));
+                  if (nodes.length === 1 && /DMG/i.test(p.innerText)) {
+                    const a=nodes[0];
+                    a.setAttribute('data-scopediff-runtime-download','yes');
+                    return {href:a.href||null,text:p.innerText.slice(0,300)};
+                  }
+                }
+                return null;
+              });
+              if (!candidate) throw Error('Could not locate official DMG download');
+              console.log(candidate.text);
+              const download = page.waitForEvent('download', {timeout: 90000});
+              await page.locator('[data-scopediff-runtime-download=yes]').click();
+              const file = await download;
+              await file.saveAs('runtime.dmg');
+            } finally { await browser.close(); }
+          })().catch(e=>{ console.error(e); process.exit(1); });
+          JS
+          node download.cjs
+          actual="$(shasum -a 256 runtime.dmg | awk '{print $1}')"
+          echo "Runtime SHA256: $actual"
+          [[ "$actual" == "$SHA_PREFIX"*"$SHA_SUFFIX" ]] || { echo "Official 2.2.8 checksum fingerprint mismatch"; exit 1; }
+          hdiutil attach runtime.dmg -readonly -nobrowse -mountpoint "$RUNNER_TEMP/lecodes-mount"
+          app="$(find "$RUNNER_TEMP/lecodes-mount" -maxdepth 2 -name '*.app' -type d -print -quit)"
+          test -n "$app"
+          ditto "$app" "$RUNNER_TEMP/LeCodesDesktop.app"
+          hdiutil detach "$RUNNER_TEMP/lecodes-mount"
+          exe_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$RUNNER_TEMP/LeCodesDesktop.app/Contents/Info.plist")"
+          host="$RUNNER_TEMP/LeCodesDesktop.app/Contents/MacOS/$exe_name"
+          test -x "$host"
+          file "$host"
+          echo "LECODES_DESKTOP_EXE=$host" >> "$GITHUB_ENV"
+      - name: Build ScopeDiff
+        working-directory: mobile
+        shell: bash
+        run: |
+          lecodes app build desktop --entry main.ts -o "$RUNNER_TEMP/ScopeDiff-build" --sign adhoc --no-notarize
+      - name: Verify and package application
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find "$RUNNER_TEMP/ScopeDiff-build" -name '*.app' -type d -print -quit 2>/dev/null || true)"
+          if [[ -z "$app" ]]; then
+            app="$(find "$RUNNER_TEMP" -maxdepth 3 -name 'ScopeDiff*.app' -type d -print -quit)"
+          fi
+          test -n "$app"
+          exe_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          exe="$app/Contents/MacOS/$exe_name"
+          test -x "$exe"
+          file "$exe"
+          if [[ "$ARCH" == arm64 ]]; then lipo -verify_arch arm64 "$exe"; else lipo -verify_arch x86_64 "$exe"; fi
+          codesign --verify --deep --strict --verbose=2 "$app"
+          mkdir -p "$RUNNER_TEMP/delivery"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/delivery/ScopeDiff-1.0.5-macOS-$ARCH.zip"
+          unzip -t "$RUNNER_TEMP/delivery/ScopeDiff-1.0.5-macOS-$ARCH.zip"
+          echo "SCOPEDIFF_APP=$app" >> "$GITHUB_ENV"
+          echo "SCOPEDIFF_EXE=$exe" >> "$GITHUB_ENV"
+      - name: Native launch smoke test
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$SCOPEDIFF_EXE" > "$RUNNER_TEMP/delivery/launch.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 12
+          kill -0 "$pid"
+          screencapture -x "$RUNNER_TEMP/delivery/smoke.png" || true
+          echo "Process stayed alive for 12 seconds; not a full interactive acceptance test."
+      - name: Upload candidate archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScopeDiff-1.0.5-macOS-${{ matrix.arch }}
+          path: ${{ runner.temp }}/delivery/
+          if-no-files-found: error
