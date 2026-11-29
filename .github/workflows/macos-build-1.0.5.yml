@@ -71,7 +71,7 @@ jobs:
         working-directory: mobile
         shell: bash
         run: |
-          node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync("app.json","utf8"));p.version="1.0.5";p.build=105;fs.writeFileSync("app.json",JSON.stringify(p,null,2)+"\\n");'
+          node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync("app.json","utf8"));p.version="1.0.5";p.build=105;fs.writeFileSync("app.json",JSON.stringify(p,null,2));JSON.parse(fs.readFileSync("app.json","utf8"));'
           lecodes app build desktop --entry main.ts -o "$RUNNER_TEMP/ScopeDiff-build" --sign adhoc --no-notarize
       - name: Verify and package application
         shell: bash
