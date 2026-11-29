@@ -49,34 +49,93 @@ jobs:
           mkdir -p "$RUNNER_TEMP/lecodes-download"
           cd "$RUNNER_TEMP/lecodes-download"
           npm install --no-save playwright
+          export CLI_ROOT="$(npm root -g)/lecodes-cli"
           cat > download.cjs <<'JS'
           const { chromium } = require('playwright');
-          (async () => {
-            const browser = await chromium.launch({channel: 'chrome', headless: true});
-            try {
-              const page = await browser.newPage({acceptDownloads: true});
-              await page.goto('https://le.codes/ru/releases/', {waitUntil: 'domcontentloaded', timeout: 60000});
-              const label = page.getByText(process.env.HOST_LABEL, {exact:true}).first();
-              await label.waitFor({timeout: 30000});
-              const candidate = await label.evaluate(el => {
-                for (let p = el; p && p !== document.body; p = p.parentElement) {
-                  const nodes = [...p.querySelectorAll('a,button')].filter(a => /скачать|download/i.test(a.innerText || a.getAttribute('aria-label') || ''));
-                  if (nodes.length === 1 && /DMG/i.test(p.innerText)) {
-                    const a=nodes[0];
-                    a.setAttribute('data-scopediff-runtime-download','yes');
-                    return {href:a.href||null,text:p.innerText.slice(0,300)};
-                  }
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+          const urls = new Set();
+          const manifests = [];
+          function scan(dir) {
+            for(const f of fs.readdirSync(dir,{withFileTypes:true})) {
+              if(f.name==='node_modules') continue;
+              const p=path.join(dir,f.name);
+              if(f.isDirectory()) scan(p);
+              else if(/\.(js|mjs|cjs|json)$/.test(f.name)) {
+                const s=fs.readFileSync(p,'utf8');
+                for(const m of s.matchAll(/https:\/\/[a-zA-Z0-9._:/-]+/g)){
+                  if(/le\.codes|lecodes|letary/i.test(m[0]) && /release|manifest|download|cdn/i.test(m[0])) urls.add(m[0]);
                 }
-                return null;
+                for(const m of s.matchAll(/LECODES_DESKTOP_(?:VERSION|EXE)|[\w/.-]*manifest\.json/g)){
+                  if(/manifest|VERSION/.test(m[0])) console.log('CLI hint:',s.slice(Math.max(0,m.index-70),m.index+130).replace(/\n/g,' '));
+                }
+              }
+            }
+          }
+          function fromJSON(obj,base) {
+            if(!obj||typeof obj!=='object') return;
+            if(Array.isArray(obj)) {obj.forEach(x=>fromJSON(x,base));return;}
+            const vals=Object.values(obj).filter(v=>typeof v==='string');
+            const hash=vals.find(v=>v.length===64&&v.startsWith(process.env.SHA_PREFIX)&&v.endsWith(process.env.SHA_SUFFIX));
+            if(hash){
+              for(const v of vals) if(/\.dmg(?:[?#]|$)/i.test(v)) {
+                try { manifests.push({url:new URL(v,base).href,hash}); } catch {}
+              }
+            }
+            Object.values(obj).forEach(v=>fromJSON(v,base));
+          }
+          async function verifyAndSave(buffer,hash) {
+            const actual=crypto.createHash('sha256').update(buffer).digest('hex');
+            if(hash && hash!==actual) throw Error('Full SHA mismatch');
+            if(!actual.startsWith(process.env.SHA_PREFIX)||!actual.endsWith(process.env.SHA_SUFFIX)) throw Error('SHA fingerprint mismatch: '+actual);
+            fs.writeFileSync('runtime.dmg',buffer);
+          }
+          (async () => {
+            scan(process.env.CLI_ROOT);
+            console.log('CLI download URL hints:',[...urls]);
+            const browser=await chromium.launch({channel:'chrome',headless:true});
+            try {
+              const page=await browser.newPage({acceptDownloads:true});
+              const jsonTasks=[];
+              page.on('response',r=>{
+                if(/json/i.test(r.headers()['content-type']||'')&&/le\.codes|lecodes|letary/i.test(r.url())){
+                  jsonTasks.push(r.json().then(j=>{console.log('Public JSON:',r.url());fromJSON(j,r.url());}).catch(()=>{}));
+                }
               });
-              if (!candidate) throw Error('Could not locate official DMG download');
-              console.log(candidate.text);
-              const download = page.waitForEvent('download', {timeout: 90000});
-              await page.locator('[data-scopediff-runtime-download=yes]').click();
-              const file = await download;
-              await file.saveAs('runtime.dmg');
-            } finally { await browser.close(); }
-          })().catch(e=>{ console.error(e); process.exit(1); });
+              for(const address of ['https://le.codes/ru/releases/','https://le.codes/releases/']){
+                try{
+                  const resp=await page.goto(address,{waitUntil:'domcontentloaded',timeout:30000});
+                  await page.waitForTimeout(3000);
+                  console.log('Page:',resp?.status(),page.url(),await page.title());
+                  console.log((await page.locator('body').innerText()).slice(0,3500));
+                  const links=await page.locator('a[href]').evaluateAll(els=>els.map(e=>({url:e.href,text:e.innerText})).filter(e=>/\.dmg|manifest|download|release/i.test(e.url)));
+                  console.log('Download links:',links.slice(0,60));
+                  for(const l of links) if(/\.dmg(?:[?#]|$)/i.test(l.url)) urls.add(l.url);
+                  await Promise.allSettled(jsonTasks);
+                }catch(e){console.log('Page lookup:',String(e));}
+              }
+              for(const u of urls){
+                if(!/manifest|\.json(?:$|[?#])/i.test(u))continue;
+                try{
+                  const res=await page.request.get(u,{timeout:15000});
+                  if(res.ok()){ const j=await res.json();fromJSON(j,u); }
+                }catch(e){console.log('Manifest lookup:',u,String(e));}
+              }
+              const candidates=[...manifests,...[...urls].filter(u=>/\.dmg(?:[?#]|$)/i.test(u)&&(/2\.2\.8/.test(u)||!(/\d+\.\d+\.\d+/.test(u)))).map(url=>({url}))];
+              for(const c of candidates){
+                try{
+                  if(!c.url.startsWith('https://'))continue;
+                  console.log('Trying public download:',c.url);
+                  const res=await page.request.get(c.url,{timeout:90000});
+                  if(!res.ok())continue;
+                  await verifyAndSave(await res.body(),c.hash);
+                  return;
+                }catch(e){console.log(String(e));}
+              }
+              throw Error('No matching official 2.2.8 DMG found; see public download diagnostics');
+            }finally{await browser.close();}
+          })().catch(e=>{console.error(e);process.exit(1);});
           JS
           node download.cjs
           actual="$(shasum -a 256 runtime.dmg | awk '{print $1}')"
